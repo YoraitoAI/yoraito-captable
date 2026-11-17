@@ -1,0 +1,114 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>yoraito-captable — Cap Table Management</title>
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body { font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; background: #f5f5f7; color: #1a1a2e; }
+  .container { max-width: 1000px; margin: 0 auto; padding: 20px; }
+  header { text-align: center; margin-bottom: 30px; }
+  header h1 { font-size: 2rem; color: #1a1a2e; }
+  .subtitle { color: #666; margin-top: 5px; }
+  .card { background: white; border-radius: 12px; padding: 20px; margin-bottom: 20px; box-shadow: 0 2px 4px rgba(0,0,0,0.1); }
+  .card h3 { color: #4361ee; margin-bottom: 15px; }
+  .btn { background: #4361ee; color: white; border: none; padding: 10px 20px; border-radius: 6px; cursor: pointer; margin: 5px; }
+  .btn:hover { background: #3a56d4; }
+  input, select { padding: 8px; border: 1px solid #ccc; border-radius: 6px; margin: 5px; }
+  table { width: 100%; border-collapse: collapse; margin-top: 10px; }
+  th, td { border: 1px solid #ddd; padding: 8px; text-align: left; font-size: 0.9rem; }
+  th { background: #f0f0f0; }
+  .form-row { display: flex; gap: 10px; flex-wrap: wrap; align-items: center; margin-bottom: 10px; }
+</style>
+</head>
+<body>
+<div class="container">
+  <header>
+    <h1>yoraito-captable</h1>
+    <p class="subtitle">Cap table management — free, local, no per-stakeholder fees</p>
+  </header>
+
+  <div class="card">
+    <h3>Create Company</h3>
+    <div class="form-row">
+      <input type="text" id="company-name" placeholder="Company name">
+      <input type="date" id="company-date" placeholder="Incorporation date">
+      <select id="company-jurisdiction">
+        <option value="US">US</option>
+        <option value="UK">UK</option>
+        <option value="IN">India</option>
+        <option value="SG">Singapore</option>
+      </select>
+      <button class="btn" onclick="createCompany()">Create</button>
+    </div>
+    <div id="company-result"></div>
+  </div>
+
+  <div class="card">
+    <h3>Companies</h3>
+    <div id="companies-list">Loading...</div>
+  </div>
+
+  <div class="card">
+    <h3>Ownership Summary</h3>
+    <div class="form-row">
+      <select id="ownership-company"></select>
+      <input type="date" id="ownership-date">
+      <button class="btn" onclick="loadOwnership()">Load</button>
+    </div>
+    <div id="ownership-result"></div>
+  </div>
+</div>
+
+<script>
+  async function createCompany() {
+    const name = document.getElementById('company-name').value;
+    const date = document.getElementById('company-date').value;
+    const jurisdiction = document.getElementById('company-jurisdiction').value;
+    if (!name) { alert('Enter company name'); return; }
+    const res = await fetch('/api/companies', { method: 'POST', 
+      headers: {'Content-Type': 'application/x-www-form-urlencoded'},
+      body: `name=${encodeURIComponent(name)}&incorporation_date=${date}&jurisdiction=${jurisdiction}` });
+    const data = await res.json();
+    document.getElementById('company-result').textContent = `Created: ${data.name} (id: ${data.id})`;
+    loadCompanies();
+  }
+
+  async function loadCompanies() {
+    const res = await fetch('/api/companies');
+    const companies = await res.json();
+    const list = document.getElementById('companies-list');
+    if (companies.length === 0) { list.textContent = 'No companies yet.'; return; }
+    let html = '<table><tr><th>Name</th><th>ID</th><th>Jurisdiction</th></tr>';
+    companies.forEach(c => { html += `<tr><td>${c.name}</td><td>${c.id}</td><td>${c.jurisdiction}</td></tr>`; });
+    html += '</table>';
+    list.innerHTML = html;
+
+    // Populate ownership dropdown
+    const sel = document.getElementById('ownership-company');
+    sel.innerHTML = '';
+    companies.forEach(c => { sel.innerHTML += `<option value="${c.id}">${c.name}</option>`; });
+  }
+
+  async function loadOwnership() {
+    const companyId = document.getElementById('ownership-company').value;
+    const date = document.getElementById('ownership-date').value;
+    const url = `/api/ownership/${companyId}${date ? '?as_of_date=' + date : ''}`;
+    const res = await fetch(url);
+    const data = await res.json();
+    const div = document.getElementById('ownership-result');
+    if (data.stakeholders.length === 0) { div.textContent = 'No stakeholders yet.'; return; }
+    let html = `<p>Total issued: ${data.total_issued.toLocaleString()} shares</p>`;
+    html += '<table><tr><th>Stakeholder</th><th>Type</th><th>Shares</th><th>Vested</th><th>%</th></tr>';
+    data.stakeholders.forEach(s => {
+      html += `<tr><td>${s.name}</td><td>${s.type}</td><td>${s.shares.toLocaleString()}</td><td>${s.vested.toLocaleString()}</td><td>${s.percentage}%</td></tr>`;
+    });
+    html += '</table>';
+    div.innerHTML = html;
+  }
+
+  loadCompanies();
+</script>
+</body>
+</html>

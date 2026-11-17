@@ -1,0 +1,206 @@
+"""Data models for yoraito-captable."""
+
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+from datetime import date, datetime
+from decimal import Decimal
+from enum import Enum
+from typing import Any, Optional
+
+
+class StakeholderType(str, Enum):
+    FOUNDER = "founder"
+    INVESTOR = "investor"
+    EMPLOYEE = "employee"
+    ADVISOR = "advisor"
+    BOARD = "board"
+
+
+class ShareClassType(str, Enum):
+    COMMON = "common"
+    PREFERRED = "preferred"
+    OPTION = "option"
+    WARRANT = "warrant"
+    RSU = "rsu"
+    RSA = "rsa"
+
+
+class GrantType(str, Enum):
+    ISO = "iso"           # Incentive Stock Option
+    NSO = "nso"           # Non-Qualified Stock Option
+    RSU = "rsu"           # Restricted Stock Unit
+    RSA = "rsa"           # Restricted Stock Award
+    SAR = "sar"           # Stock Appreciation Right
+    CBU = "cbu"           # Cash-Based Unit
+
+
+class GrantStatus(str, Enum):
+    ACTIVE = "active"
+    EXERCISED = "exercised"
+    CANCELLED = "cancelled"
+    EXPIRED = "expired"
+
+
+class VestingType(str, Enum):
+    CLIFF = "cliff"       # cliff then linear
+    LINEAR = "linear"     # no cliff
+    MILESTONE = "milestone"  # milestone-based
+    CUSTOM = "custom"     # custom schedule
+
+
+class SAFEType(str, Enum):
+    PRE_MONEY = "pre_money"
+    POST_MONEY = "post_money"
+
+
+class SAFEStatus(str, Enum):
+    OUTSTANDING = "outstanding"
+    CONVERTED = "converted"
+    CANCELLED = "cancelled"
+
+
+class NoteStatus(str, Enum):
+    OUTSTANDING = "outstanding"
+    CONVERTED = "converted"
+    REPAID = "repaid"
+
+
+@dataclass
+class Company:
+    id: str
+    name: str
+    incorporation_date: str = ""
+    jurisdiction: str = "US"
+    created_at: str = ""
+
+
+@dataclass
+class Stakeholder:
+    id: str
+    company_id: str
+    name: str
+    email: str = ""
+    type: StakeholderType = StakeholderType.EMPLOYEE
+    entity_id: str | None = None  # for investors that are entities
+    created_at: str = ""
+
+
+@dataclass
+class ShareClass:
+    id: str
+    company_id: str
+    name: str
+    type: ShareClassType = ShareClassType.COMMON
+    par_value: float = 0.0001
+    liquidation_pref: float = 1.0  # multiple (1x, 2x, etc.)
+    conversion_ratio: float = 1.0
+    dividend_rate: float = 0.0
+    voting_rights: bool = True
+    anti_dilution: str = "none"  # none, full_ratchet, weighted_average
+    created_at: str = ""
+
+
+@dataclass
+class VestingSchedule:
+    id: str
+    type: VestingType = VestingType.CLIFF
+    cliff_months: int = 12
+    vesting_months: int = 48
+    milestone_description: str = ""
+    custom_schedule: list[dict] = field(default_factory=list)  # [{month: int, percentage: float}]
+
+
+@dataclass
+class EquityGrant:
+    id: str
+    company_id: str
+    stakeholder_id: str
+    share_class_id: str
+    grant_type: GrantType = GrantType.ISO
+    quantity: int = 0
+    grant_date: str = ""
+    exercise_price: float = 0.0
+    vesting_schedule_id: str | None = None
+    vesting_start: str = ""
+    status: GrantStatus = GrantStatus.ACTIVE
+    expiration_date: str = ""
+    source_document: str = ""
+    board_approval_date: str = ""
+    election_83b: bool = False
+    created_at: str = ""
+
+
+@dataclass
+class SAFE:
+    id: str
+    company_id: str
+    investor_id: str
+    amount: float = 0.0
+    cap: float | None = None
+    discount: float | None = None
+    date: str = ""
+    type: SAFEType = SAFEType.POST_MONEY
+    mfn: bool = False
+    status: SAFEStatus = SAFEStatus.OUTSTANDING
+    source_document: str = ""
+    created_at: str = ""
+
+
+@dataclass
+class ConvertibleNote:
+    id: str
+    company_id: str
+    investor_id: str
+    principal: float = 0.0
+    interest_rate: float = 0.0
+    maturity_date: str = ""
+    conversion_cap: float | None = None
+    conversion_discount: float | None = None
+    status: NoteStatus = NoteStatus.OUTSTANDING
+    source_document: str = ""
+    created_at: str = ""
+
+
+@dataclass
+class Valuation:
+    id: str
+    company_id: str
+    date: str = ""
+    fmv_per_share: float = 0.0
+    provider: str = ""
+    methodology: str = ""
+    type: str = "409a"  # 409a, fair_market, etc.
+    created_at: str = ""
+
+
+@dataclass
+class Scenario:
+    id: str
+    company_id: str
+    name: str
+    description: str = ""
+    parameters: dict = field(default_factory=dict)
+    results: dict = field(default_factory=dict)
+    created_at: str = ""
+
+
+@dataclass
+class VestedShares:
+    """Calculated vested shares for a grant at a given date."""
+    grant_id: str
+    as_of_date: str
+    vested: int = 0
+    unvested: int = 0
+    exercised: int = 0
+    remaining: int = 0
+
+
+@dataclass
+class OwnershipSummary:
+    """Ownership summary at a given point in time."""
+    company_id: str
+    as_of_date: str
+    total_shares: int = 0
+    fully_diluted_shares: int = 0
+    stakeholders: list[dict] = field(default_factory=list)  # [{name, type, shares, percentage, fully_diluted_pct}]

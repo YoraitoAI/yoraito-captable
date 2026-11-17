@@ -1,0 +1,232 @@
+"""DuckDB storage for yoraito-captable."""
+
+from __future__ import annotations
+
+import json
+from pathlib import Path
+from typing import Any
+
+import duckdb
+
+from .models import (
+    Company, Stakeholder, ShareClass, EquityGrant, VestingSchedule,
+    SAFE, ConvertibleNote, Valuation, Scenario,
+)
+
+
+class CapTableStore:
+    """DuckDB-backed storage for cap table data."""
+
+    def __init__(self, db_path: str | None = None):
+        if db_path is None:
+            db_path = str(Path.home() / ".yoraito-captable" / "data.duckdb")
+        Path(db_path).parent.mkdir(parents=True, exist_ok=True)
+        self.db_path = db_path
+        self.conn = duckdb.connect(db_path)
+        self._ensure_schema()
+
+    def _ensure_schema(self):
+        self.conn.execute("""
+            CREATE TABLE IF NOT EXISTS companies (
+                id VARCHAR PRIMARY KEY, name VARCHAR NOT NULL,
+                incorporation_date VARCHAR, jurisdiction VARCHAR DEFAULT 'US',
+                created_at TIMESTAMP
+            )
+        """)
+        self.conn.execute("""
+            CREATE TABLE IF NOT EXISTS stakeholders (
+                id VARCHAR PRIMARY KEY, company_id VARCHAR NOT NULL,
+                name VARCHAR NOT NULL, email VARCHAR DEFAULT '',
+                type VARCHAR NOT NULL, entity_id VARCHAR,
+                created_at TIMESTAMP
+            )
+        """)
+        self.conn.execute("""
+            CREATE TABLE IF NOT EXISTS share_classes (
+                id VARCHAR PRIMARY KEY, company_id VARCHAR NOT NULL,
+                name VARCHAR NOT NULL, type VARCHAR NOT NULL,
+                par_value DOUBLE DEFAULT 0.0001, liquidation_pref DOUBLE DEFAULT 1.0,
+                conversion_ratio DOUBLE DEFAULT 1.0, dividend_rate DOUBLE DEFAULT 0.0,
+                voting_rights BOOLEAN DEFAULT true, anti_dilution VARCHAR DEFAULT 'none',
+                created_at TIMESTAMP
+            )
+        """)
+        self.conn.execute("""
+            CREATE TABLE IF NOT EXISTS vesting_schedules (
+                id VARCHAR PRIMARY KEY, type VARCHAR NOT NULL,
+                cliff_months INTEGER DEFAULT 12, vesting_months INTEGER DEFAULT 48,
+                milestone_description VARCHAR DEFAULT '', custom_schedule JSON
+            )
+        """)
+        self.conn.execute("""
+            CREATE TABLE IF NOT EXISTS equity_grants (
+                id VARCHAR PRIMARY KEY, company_id VARCHAR NOT NULL,
+                stakeholder_id VARCHAR NOT NULL, share_class_id VARCHAR NOT NULL,
+                grant_type VARCHAR NOT NULL, quantity INTEGER NOT NULL,
+                grant_date VARCHAR NOT NULL, exercise_price DOUBLE DEFAULT 0.0,
+                vesting_schedule_id VARCHAR, vesting_start VARCHAR DEFAULT '',
+                status VARCHAR DEFAULT 'active', expiration_date VARCHAR DEFAULT '',
+                source_document VARCHAR DEFAULT '', board_approval_date VARCHAR DEFAULT '',
+                election_83b BOOLEAN DEFAULT false, created_at TIMESTAMP
+            )
+        """)
+        self.conn.execute("""
+            CREATE TABLE IF NOT EXISTS safes (
+                id VARCHAR PRIMARY KEY, company_id VARCHAR NOT NULL,
+                investor_id VARCHAR NOT NULL, amount DOUBLE NOT NULL,
+                cap DOUBLE, discount DOUBLE, date VARCHAR NOT NULL,
+                type VARCHAR NOT NULL, mfn BOOLEAN DEFAULT false,
+                status VARCHAR DEFAULT 'outstanding', source_document VARCHAR DEFAULT '',
+                created_at TIMESTAMP
+            )
+        """)
+        self.conn.execute("""
+            CREATE TABLE IF NOT EXISTS convertible_notes (
+                id VARCHAR PRIMARY KEY, company_id VARCHAR NOT NULL,
+                investor_id VARCHAR NOT NULL, principal DOUBLE NOT NULL,
+                interest_rate DOUBLE NOT NULL, maturity_date VARCHAR NOT NULL,
+                conversion_cap DOUBLE, conversion_discount DOUBLE,
+                status VARCHAR DEFAULT 'outstanding', source_document VARCHAR DEFAULT '',
+                created_at TIMESTAMP
+            )
+        """)
+        self.conn.execute("""
+            CREATE TABLE IF NOT EXISTS valuations (
+                id VARCHAR PRIMARY KEY, company_id VARCHAR NOT NULL,
+                date VARCHAR NOT NULL, fmv_per_share DOUBLE NOT NULL,
+                provider VARCHAR DEFAULT '', methodology VARCHAR DEFAULT '',
+                type VARCHAR DEFAULT '409a', created_at TIMESTAMP
+            )
+        """)
+        self.conn.execute("""
+            CREATE TABLE IF NOT EXISTS scenarios (
+                id VARCHAR PRIMARY KEY, company_id VARCHAR NOT NULL,
+                name VARCHAR NOT NULL, description VARCHAR DEFAULT '',
+                parameters JSON, results JSON, created_at TIMESTAMP
+            )
+        """)
+
+    def save_company(self, c: Company):
+        self.conn.execute("""
+            INSERT INTO companies (id, name, incorporation_date, jurisdiction, created_at)
+            VALUES (?, ?, ?, ?, ?) ON CONFLICT (id) DO UPDATE SET
+                name=?, incorporation_date=?, jurisdiction=?
+        """, [c.id, c.name, c.incorporation_date, c.jurisdiction, c.created_at or None,
+              c.name, c.incorporation_date, c.jurisdiction])
+
+    def save_stakeholder(self, s: Stakeholder):
+        self.conn.execute("""
+            INSERT INTO stakeholders (id, company_id, name, email, type, entity_id, created_at)
+            VALUES (?, ?, ?, ?, ?, ?, ?) ON CONFLICT (id) DO UPDATE SET
+                company_id=?, name=?, email=?, type=?, entity_id=?
+        """, [s.id, s.company_id, s.name, s.email, s.type.value, s.entity_id, s.created_at or None,
+              s.company_id, s.name, s.email, s.type.value, s.entity_id])
+
+    def save_share_class(self, sc: ShareClass):
+        self.conn.execute("""
+            INSERT INTO share_classes (id, company_id, name, type, par_value, liquidation_pref, conversion_ratio, dividend_rate, voting_rights, anti_dilution, created_at)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT (id) DO UPDATE SET
+                company_id=?, name=?, type=?, par_value=?, liquidation_pref=?, conversion_ratio=?, dividend_rate=?, voting_rights=?, anti_dilution=?
+        """, [sc.id, sc.company_id, sc.name, sc.type.value, sc.par_value, sc.liquidation_pref,
+              sc.conversion_ratio, sc.dividend_rate, sc.voting_rights, sc.anti_dilution, sc.created_at or None,
+              sc.company_id, sc.name, sc.type.value, sc.par_value, sc.liquidation_pref,
+              sc.conversion_ratio, sc.dividend_rate, sc.voting_rights, sc.anti_dilution])
+
+    def save_grant(self, g: EquityGrant):
+        self.conn.execute("""
+            INSERT INTO equity_grants (id, company_id, stakeholder_id, share_class_id, grant_type, quantity, grant_date, exercise_price, vesting_schedule_id, vesting_start, status, expiration_date, source_document, board_approval_date, election_83b, created_at)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT (id) DO UPDATE SET
+                company_id=?, stakeholder_id=?, share_class_id=?, grant_type=?, quantity=?, grant_date=?, exercise_price=?, vesting_schedule_id=?, vesting_start=?, status=?, expiration_date=?, source_document=?, board_approval_date=?, election_83b=?
+        """, [g.id, g.company_id, g.stakeholder_id, g.share_class_id, g.grant_type.value, g.quantity,
+              g.grant_date, g.exercise_price, g.vesting_schedule_id, g.vesting_start, g.status.value,
+              g.expiration_date, g.source_document, g.board_approval_date, g.election_83b, g.created_at or None,
+              g.company_id, g.stakeholder_id, g.share_class_id, g.grant_type.value, g.quantity,
+              g.grant_date, g.exercise_price, g.vesting_schedule_id, g.vesting_start, g.status.value,
+              g.expiration_date, g.source_document, g.board_approval_date, g.election_83b])
+
+    def save_safe(self, s: SAFE):
+        self.conn.execute("""
+            INSERT INTO safes (id, company_id, investor_id, amount, cap, discount, date, type, mfn, status, source_document, created_at)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT (id) DO UPDATE SET
+                company_id=?, investor_id=?, amount=?, cap=?, discount=?, date=?, type=?, mfn=?, status=?, source_document=?
+        """, [s.id, s.company_id, s.investor_id, s.amount, s.cap, s.discount, s.date, s.type.value,
+              s.mfn, s.status.value, s.source_document, s.created_at or None,
+              s.company_id, s.investor_id, s.amount, s.cap, s.discount, s.date, s.type.value,
+              s.mfn, s.status.value, s.source_document])
+
+    def save_valuation(self, v: Valuation):
+        self.conn.execute("""
+            INSERT INTO valuations (id, company_id, date, fmv_per_share, provider, methodology, type, created_at)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT (id) DO UPDATE SET
+                company_id=?, date=?, fmv_per_share=?, provider=?, methodology=?, type=?
+        """, [v.id, v.company_id, v.date, v.fmv_per_share, v.provider, v.methodology, v.type, v.created_at or None,
+              v.company_id, v.date, v.fmv_per_share, v.provider, v.methodology, v.type])
+
+    def get_companies(self):
+        rows = self.conn.execute("SELECT * FROM companies").fetchall()
+        cols = [d[0] for d in self.conn.description]
+        return [dict(zip(cols, r)) for r in rows]
+
+    def get_stakeholders(self, company_id: str = None):
+        if company_id:
+            rows = self.conn.execute("SELECT * FROM stakeholders WHERE company_id = ?", [company_id]).fetchall()
+        else:
+            rows = self.conn.execute("SELECT * FROM stakeholders").fetchall()
+        cols = [d[0] for d in self.conn.description]
+        return [dict(zip(cols, r)) for r in rows]
+
+    def get_share_classes(self, company_id: str = None):
+        if company_id:
+            rows = self.conn.execute("SELECT * FROM share_classes WHERE company_id = ?", [company_id]).fetchall()
+        else:
+            rows = self.conn.execute("SELECT * FROM share_classes").fetchall()
+        cols = [d[0] for d in self.conn.description]
+        return [dict(zip(cols, r)) for r in rows]
+
+    def get_grants(self, company_id: str = None, stakeholder_id: str = None):
+        query = "SELECT * FROM equity_grants"
+        params = []
+        conditions = []
+        if company_id:
+            conditions.append("company_id = ?")
+            params.append(company_id)
+        if stakeholder_id:
+            conditions.append("stakeholder_id = ?")
+            params.append(stakeholder_id)
+        if conditions:
+            query += " WHERE " + " AND ".join(conditions)
+        rows = self.conn.execute(query, params).fetchall()
+        cols = [d[0] for d in self.conn.description]
+        return [dict(zip(cols, r)) for r in rows]
+
+    def get_safes(self, company_id: str = None):
+        if company_id:
+            rows = self.conn.execute("SELECT * FROM safes WHERE company_id = ?", [company_id]).fetchall()
+        else:
+            rows = self.conn.execute("SELECT * FROM safes").fetchall()
+        cols = [d[0] for d in self.conn.description]
+        return [dict(zip(cols, r)) for r in rows]
+
+    def get_valuations(self, company_id: str = None):
+        if company_id:
+            rows = self.conn.execute("SELECT * FROM valuations WHERE company_id = ?", [company_id]).fetchall()
+        else:
+            rows = self.conn.execute("SELECT * FROM valuations").fetchall()
+        cols = [d[0] for d in self.conn.description]
+        return [dict(zip(cols, r)) for r in rows]
+
+    def get_scenarios(self, company_id: str = None):
+        if company_id:
+            rows = self.conn.execute("SELECT * FROM scenarios WHERE company_id = ?", [company_id]).fetchall()
+        else:
+            rows = self.conn.execute("SELECT * FROM scenarios").fetchall()
+        cols = [d[0] for d in self.conn.description]
+        return [dict(zip(cols, r)) for r in rows]
+
+    def close(self):
+        self.conn.close()
+
+    def query(self, sql: str):
+        rows = self.conn.execute(sql).fetchall()
+        cols = [d[0] for d in self.conn.description]
+        return [dict(zip(cols, r)) for r in rows]
