@@ -81,6 +81,39 @@ def get_ownership(company_id: str, as_of_date: str = "", fully_diluted: bool = T
     return JSONResponse(content=json.loads(json.dumps(result, default=str)))
 
 
+@app.post("/api/suggest-grant")
+def api_suggest_grant(role: str = Form(...), level: str = Form(...), stage: str = Form(...)):
+    from yoraito_captable.ai import suggest_grant_size
+    result = suggest_grant_size(role, level, stage)
+    return JSONResponse(content={"suggestion": result})
+
+
+@app.post("/api/check-compliance")
+def api_check_compliance(company_id: str = Form(...)):
+    store = CapTableStore()
+    stakeholders = store.get_stakeholders(company_id)
+    grants = store.get_grants(company_id)
+    valuations = store.get_valuations(company_id)
+    store.close()
+    data = {"stakeholders": stakeholders, "grants": grants, "valuations": valuations}
+    from yoraito_captable.ai import check_compliance
+    issues = check_compliance(data)
+    return JSONResponse(content={"issues": issues})
+
+
+@app.post("/api/detect-anomalies")
+def api_detect_anomalies(company_id: str = Form(...)):
+    store = CapTableStore()
+    stakeholders = store.get_stakeholders(company_id)
+    grants = store.get_grants(company_id)
+    safes = store.get_safes(company_id)
+    store.close()
+    data = {"stakeholders": stakeholders, "grants": grants, "safes": safes}
+    from yoraito_captable.ai import detect_anomalies
+    anomalies = detect_anomalies(data)
+    return JSONResponse(content={"anomalies": anomalies})
+
+
 @app.get("/api/health")
 def health():
     return {"status": "ok", "port": int(os.environ.get("YORAITO_PORT", DEFAULT_PORT))}

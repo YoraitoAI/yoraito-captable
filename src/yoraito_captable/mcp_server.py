@@ -169,6 +169,70 @@ def captable_waterfall(company_id: str, exit_price: float) -> str:
     return json.dumps(result, indent=2)
 
 
+
+@mcp.tool()
+def captable_suggest_grant(role: str, level: str, stage: str) -> str:
+    """AI suggests an equity grant size based on role, level, and company stage."""
+    from yoraito_captable.ai import suggest_grant_size
+    result = suggest_grant_size(role, level, stage)
+    return json.dumps({"suggestion": result}, indent=2)
+
+
+@mcp.tool()
+def captable_check_compliance(company_id: str) -> str:
+    """AI checks 409A and ASC 718 compliance for a company."""
+    store = CapTableStore()
+    stakeholders = store.get_stakeholders(company_id)
+    grants = store.get_grants(company_id)
+    valuations = store.get_valuations(company_id)
+    store.close()
+    data = {"stakeholders": stakeholders, "grants": grants, "valuations": valuations}
+    from yoraito_captable.ai import check_compliance
+    issues = check_compliance(data)
+    return json.dumps({"issues": issues}, indent=2)
+
+
+@mcp.tool()
+def captable_detect_anomalies(company_id: str) -> str:
+    """AI detects unusual patterns in the cap table."""
+    store = CapTableStore()
+    stakeholders = store.get_stakeholders(company_id)
+    grants = store.get_grants(company_id)
+    safes = store.get_safes(company_id)
+    store.close()
+    data = {"stakeholders": stakeholders, "grants": grants, "safes": safes}
+    from yoraito_captable.ai import detect_anomalies
+    anomalies = detect_anomalies(data)
+    return json.dumps({"anomalies": anomalies}, indent=2)
+
+
+@mcp.tool()
+def captable_explain_scenario(company_id: str, investment: float = 0, pre_money: float = 0, option_pool: float = 0) -> str:
+    """AI explains a dilution scenario in plain English."""
+    store = CapTableStore()
+    stakeholders = store.get_stakeholders(company_id)
+    grants = store.get_grants(company_id)
+    store.close()
+    from yoraito_captable.dilution import Shareholder as DilShareholder
+    sh_list = []
+    for s in stakeholders:
+        shares = sum(g["quantity"] for g in grants if g["stakeholder_id"] == s["id"] and g["status"] == "active")
+        sh_list.append(DilShareholder(name=s["name"], shares=shares, type=s["type"]))
+    total_shares = sum(g["quantity"] for g in grants if g["status"] == "active")
+    from yoraito_captable.dilution import DilutionScenario, calculate_dilution
+    scenario = DilutionScenario(name="Scenario", pre_money_valuation=pre_money, investment_amount=investment,
+                                new_option_pool_pct=option_pool, existing_shares=total_shares)
+    result = calculate_dilution(scenario, sh_list)
+    from yoraito_captable.ai import explain_scenario
+    explanation = explain_scenario({
+        "scenario": "Series A", "pre_money": pre_money, "investment": investment,
+        "ownership_before": result.ownership_before, "ownership_after": result.ownership_after,
+    })
+    return json.dumps({"explanation": explanation, "ownership_before": result.ownership_before,
+                       "ownership_after": result.ownership_after}, indent=2)
+
+
+
 def main():
     mcp.run(transport="stdio")
 
