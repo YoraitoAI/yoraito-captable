@@ -163,6 +163,45 @@ class CapTableStore:
         """, [v.id, v.company_id, v.date, v.fmv_per_share, v.provider, v.methodology, v.type, v.created_at or None,
               v.company_id, v.date, v.fmv_per_share, v.provider, v.methodology, v.type])
 
+    def save_vesting_schedule(self, vs: VestingSchedule):
+        custom = json.dumps(vs.custom_schedule or [])
+        self.conn.execute("""
+            INSERT INTO vesting_schedules (id, type, cliff_months, vesting_months, milestone_description, custom_schedule)
+            VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT (id) DO UPDATE SET
+                type=?, cliff_months=?, vesting_months=?, milestone_description=?, custom_schedule=?
+        """, [vs.id, vs.type.value, vs.cliff_months, vs.vesting_months, vs.milestone_description, custom,
+              vs.type.value, vs.cliff_months, vs.vesting_months, vs.milestone_description, custom])
+
+    def save_note(self, n: ConvertibleNote):
+        self.conn.execute("""
+            INSERT INTO convertible_notes (id, company_id, investor_id, principal, interest_rate, maturity_date, conversion_cap, conversion_discount, status, source_document, created_at)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT (id) DO UPDATE SET
+                company_id=?, investor_id=?, principal=?, interest_rate=?, maturity_date=?, conversion_cap=?, conversion_discount=?, status=?, source_document=?
+        """, [n.id, n.company_id, n.investor_id, n.principal, n.interest_rate, n.maturity_date, n.conversion_cap,
+              n.conversion_discount, n.status.value, n.source_document, n.created_at or None,
+              n.company_id, n.investor_id, n.principal, n.interest_rate, n.maturity_date, n.conversion_cap,
+              n.conversion_discount, n.status.value, n.source_document])
+
+    def get_vesting_schedules(self, ids=None):
+        if ids is None:
+            rows = self.conn.execute("SELECT * FROM vesting_schedules").fetchall()
+        else:
+            ids = list(ids)
+            if not ids:
+                return []
+            rows = self.conn.execute(
+                f"SELECT * FROM vesting_schedules WHERE id IN ({', '.join('?' for _ in ids)})", ids).fetchall()
+        cols = [d[0] for d in self.conn.description]
+        return [dict(zip(cols, r)) for r in rows]
+
+    def get_notes(self, company_id: str = None):
+        if company_id:
+            rows = self.conn.execute("SELECT * FROM convertible_notes WHERE company_id = ?", [company_id]).fetchall()
+        else:
+            rows = self.conn.execute("SELECT * FROM convertible_notes").fetchall()
+        cols = [d[0] for d in self.conn.description]
+        return [dict(zip(cols, r)) for r in rows]
+
     def get_companies(self):
         rows = self.conn.execute("SELECT * FROM companies").fetchall()
         cols = [d[0] for d in self.conn.description]

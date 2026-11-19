@@ -69,10 +69,15 @@
     if (!name) { alert('Enter company name'); return; }
     const res = await fetch('/api/companies', { method: 'POST', 
       headers: {'Content-Type': 'application/x-www-form-urlencoded'},
-      body: `name=${encodeURIComponent(name)}&incorporation_date=${date}&jurisdiction=${jurisdiction}` });
+      body: `name=${encodeURIComponent(name)}&incorporation_date=${encodeURIComponent(date)}&jurisdiction=${encodeURIComponent(jurisdiction)}` });
     const data = await res.json();
     document.getElementById('company-result').textContent = `Created: ${data.name} (id: ${data.id})`;
     loadCompanies();
+  }
+
+  // Names come from people and documents; never let them become markup.
+  function esc(value) {
+    return String(value ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
   }
 
   async function loadCompanies() {
@@ -81,20 +86,20 @@
     const list = document.getElementById('companies-list');
     if (companies.length === 0) { list.textContent = 'No companies yet.'; return; }
     let html = '<table><tr><th>Name</th><th>ID</th><th>Jurisdiction</th></tr>';
-    companies.forEach(c => { html += `<tr><td>${c.name}</td><td>${c.id}</td><td>${c.jurisdiction}</td></tr>`; });
+    companies.forEach(c => { html += `<tr><td>${esc(c.name)}</td><td>${esc(c.id)}</td><td>${esc(c.jurisdiction)}</td></tr>`; });
     html += '</table>';
     list.innerHTML = html;
 
     // Populate ownership dropdown
     const sel = document.getElementById('ownership-company');
     sel.innerHTML = '';
-    companies.forEach(c => { sel.innerHTML += `<option value="${c.id}">${c.name}</option>`; });
+    companies.forEach(c => { sel.innerHTML += `<option value="${esc(c.id)}">${esc(c.name)}</option>`; });
   }
 
   async function loadOwnership() {
     const companyId = document.getElementById('ownership-company').value;
     const date = document.getElementById('ownership-date').value;
-    const url = `/api/ownership/${companyId}${date ? '?as_of_date=' + date : ''}`;
+    const url = `/api/ownership/${encodeURIComponent(companyId)}${date ? '?as_of_date=' + encodeURIComponent(date) : ''}`;
     const res = await fetch(url);
     const data = await res.json();
     const div = document.getElementById('ownership-result');
@@ -102,7 +107,7 @@
     let html = `<p>Total issued: ${data.total_issued.toLocaleString()} shares</p>`;
     html += '<table><tr><th>Stakeholder</th><th>Type</th><th>Shares</th><th>Vested</th><th>%</th></tr>';
     data.stakeholders.forEach(s => {
-      html += `<tr><td>${s.name}</td><td>${s.type}</td><td>${s.shares.toLocaleString()}</td><td>${s.vested.toLocaleString()}</td><td>${s.percentage}%</td></tr>`;
+      html += `<tr><td>${esc(s.name)}</td><td>${esc(s.type)}</td><td>${s.shares.toLocaleString()}</td><td>${s.vested.toLocaleString()}</td><td>${s.percentage}%</td></tr>`;
     });
     html += '</table>';
     div.innerHTML = html;

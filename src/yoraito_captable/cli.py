@@ -62,7 +62,9 @@ def main(argv=None):
     g_issue.add_argument("--type", default="iso", choices=["iso", "nso", "rsu", "rsa", "sar"])
     g_issue.add_argument("--date", default="")
     g_issue.add_argument("--price", type=float, default=0.0)
-    g_issue.add_argument("--vesting", default="4y1c", help="Vesting: 4y1c, 4y, immediate, none")
+    g_issue.add_argument("--vesting", default="4y1c", choices=["4y1c", "4y", "immediate", "none"],
+                         help="4y1c: monthly over --months after a --cliff cliff; 4y: monthly over --months, no cliff; "
+                              "immediate/none: fully vested when issued")
     g_issue.add_argument("--cliff", type=int, default=12)
     g_issue.add_argument("--months", type=int, default=48)
 
@@ -92,7 +94,8 @@ def main(argv=None):
     own = sub.add_parser("ownership", help="Show ownership summary")
     own.add_argument("company_id")
     own.add_argument("--date", default="")
-    own.add_argument("--fully-diluted", action="store_true", default=True)
+    own.add_argument("--fully-diluted", action=argparse.BooleanOptionalAction, default=True,
+                     help="count options and RSUs (default); --no-fully-diluted counts issued shares only")
 
     # scenario
     scn = sub.add_parser("scenario", help="Model dilution scenario")
@@ -148,11 +151,11 @@ def main(argv=None):
 
     elif args.cmd == "grant" and args.action == "issue":
         store = CapTableStore()
+        from .records import vesting_preset
+        vs = vesting_preset(args.vesting, args.cliff, args.months)
         vesting_id = None
-        if args.vesting != "none":
-            vs = VestingSchedule(id=gen_id(), type=VestingType.CLIFF, cliff_months=args.cliff, vesting_months=args.months)
-            store.conn.execute("INSERT INTO vesting_schedules (id, type, cliff_months, vesting_months) VALUES (?, ?, ?, ?)",
-                               [vs.id, vs.type.value, vs.cliff_months, vs.vesting_months])
+        if vs is not None:
+            store.save_vesting_schedule(vs)
             vesting_id = vs.id
         grant = EquityGrant(id=gen_id(), company_id=args.company_id, stakeholder_id=args.stakeholder_id,
                             share_class_id=args.share_class_id, grant_type=GrantType(args.type),
@@ -186,52 +189,13 @@ def main(argv=None):
     elif args.cmd == "ownership":
         store = CapTableStore()
         company_id = args.company_id
-        stakeholders = store.get_stakeholders(company_id)
-        share_classes = store.get_share_classes(company_id)
-        grants = store.get_grants(company_id)
-        safes = store.get_safes(company_id)
-        valuations = store.get_valuations(company_id)
-        # Load vesting schedules
-        vs_rows = store.conn.execute("SELECT * FROM vesting_schedules").fetchall()
-        vs_cols = [d[0] for d in store.conn.description]
-        vesting_schedules = {r[0]: None for r in vs_rows}  # simplified
-        # Actually load them properly
-        import json as _json
-        vesting_schedules = {}
-        for r in vs_rows:
-            vd = dict(zip(vs_cols, r))
-
-            vesting_schedules[vd["id"]] = VestingSchedule(
-                id=vd["id"], type=VestingType(vd["type"]),
-                cliff_months=vd["cliff_months"], vesting_months=vd["vesting_months"],
-            )
+        from .records import load_company
+        records = load_company(store, company_id)
         store.close()
 
-        sh_list = []
-        for s in stakeholders:
-            sd = {k: v for k, v in s.items() if k in Stakeholder.__dataclass_fields__}
-            sd["type"] = StakeholderType(sd["type"]) if isinstance(sd.get("type"), str) else sd.get("type")
-            sh_list.append(Stakeholder(**sd))
-        sc_list = []
-        for s in share_classes:
-            sd = {k: v for k, v in s.items() if k in ShareClass.__dataclass_fields__}
-            sd["type"] = ShareClassType(sd["type"]) if isinstance(sd.get("type"), str) else sd.get("type")
-            sc_list.append(ShareClass(**sd))
-        g_list = []
-        for g in grants:
-            gd = {k: v for k, v in g.items() if k in EquityGrant.__dataclass_fields__}
-            gd["grant_type"] = GrantType(gd["grant_type"]) if isinstance(gd.get("grant_type"), str) else gd.get("grant_type")
-            gd["status"] = GrantStatus(gd["status"]) if isinstance(gd.get("status"), str) else gd.get("status")
-            g_list.append(EquityGrant(**gd))
-        safe_list = []
-        for s in safes:
-            sd = {k: v for k, v in s.items() if k in SAFE.__dataclass_fields__}
-            sd["type"] = SAFEType(sd["type"]) if isinstance(sd.get("type"), str) else sd.get("type")
-            sd["status"] = SAFEStatus(sd["status"]) if isinstance(sd.get("status"), str) else sd.get("status")
-            safe_list.append(SAFE(**sd))
-        val_list = [Valuation(**{k: v for k, v in v.items() if k in Valuation.__dataclass_fields__}) for v in valuations]
-
-        result = calculate_ownership(company_id, sh_list, sc_list, g_list, vesting_schedules, safe_list, [], val_list, args.date, args.fully_diluted)
+        result = calculate_ownership(company_id, records.stakeholders, records.share_classes, records.grants,
+                                     records.vesting_schedules, records.safes, records.notes, records.valuations,
+                                     args.date, args.fully_diluted)
         print(f"\nOwnership Summary (as of {result['as_of_date'] or 'today'}):")
         print(f"  Total issued shares: {result['total_issued']:,}")
         print(f"  Total vested: {result['total_vested']:,}")
@@ -317,16 +281,12 @@ def main(argv=None):
             print("Grant not found.")
             store.close()
             return
-        schedules = store.conn.execute("SELECT * FROM vesting_schedules WHERE id = ?", [grant["vesting_schedule_id"]]).fetchall()
-        schedule = None
-        if schedules:
-
-            cols = [d[0] for d in store.conn.description]
-            sd = dict(zip(cols, schedules[0]))
-            schedule = VestingSchedule(id=sd["id"], type=VestingType(sd["type"]), cliff_months=sd["cliff_months"], vesting_months=sd["vesting_months"])
+        from .records import to_record
+        rows = store.get_vesting_schedules([grant["vesting_schedule_id"]]) if grant["vesting_schedule_id"] else []
+        schedule = to_record(VestingSchedule, rows[0]) if rows else None
         store.close()
 
-        g = EquityGrant(**{k: v for k, v in grant.items() if k in EquityGrant.__dataclass_fields__})
+        g = to_record(EquityGrant, grant)
         result = calculate_vested(g, schedule, args.date or date.today().isoformat())
         print(f"Grant {result.grant_id}:")
         print(f"  Total: {g.quantity:,}")

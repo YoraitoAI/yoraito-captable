@@ -1,0 +1,90 @@
+"""Typed records from the store, shared by the CLI, the web app and the MCP server.
+
+DuckDB returns enum fields as plain strings and JSON columns as text. The calculators expect the dataclasses with
+their enums (``Stakeholder.type.value``), so every caller loads a company through :func:`load_company` instead of
+building dataclasses from raw rows itself.
+"""
+
+from __future__ import annotations
+
+import json
+from dataclasses import dataclass, field, fields
+from typing import Any
+
+from .models import (
+    SAFE, ConvertibleNote, EquityGrant, GrantStatus, GrantType, NoteStatus, SAFEStatus, SAFEType, ShareClass,
+    ShareClassType, Stakeholder, StakeholderType, Valuation, VestingSchedule, VestingType,
+)
+from .storage import CapTableStore
+
+_ENUMS: dict[type, dict[str, type]] = {
+    Stakeholder: {"type": StakeholderType},
+    ShareClass: {"type": ShareClassType},
+    EquityGrant: {"grant_type": GrantType, "status": GrantStatus},
+    SAFE: {"type": SAFEType, "status": SAFEStatus},
+    ConvertibleNote: {"status": NoteStatus},
+    VestingSchedule: {"type": VestingType},
+}
+
+
+def to_record(cls: type, row: dict[str, Any]) -> Any:
+    """Build ``cls`` from a database row: unknown columns dropped, enums and JSON decoded, NULL text as ""."""
+    names = {f.name: f for f in fields(cls)}
+    values: dict[str, Any] = {}
+    for key, value in row.items():
+        if key not in names:
+            continue
+        enum = _ENUMS.get(cls, {}).get(key)
+        if enum is not None and value is not None and not isinstance(value, enum):
+            value = enum(value)
+        if key == "custom_schedule":
+            value = json.loads(value) if isinstance(value, str) and value else (value or [])
+        if key == "created_at" and value is not None:
+            value = str(value)
+        values[key] = value
+    return cls(**values)
+
+
+@dataclass
+class CompanyRecords:
+    stakeholders: list[Stakeholder] = field(default_factory=list)
+    share_classes: list[ShareClass] = field(default_factory=list)
+    grants: list[EquityGrant] = field(default_factory=list)
+    safes: list[SAFE] = field(default_factory=list)
+    notes: list[ConvertibleNote] = field(default_factory=list)
+    valuations: list[Valuation] = field(default_factory=list)
+    vesting_schedules: dict[str, VestingSchedule] = field(default_factory=dict)
+
+
+def load_company(store: CapTableStore, company_id: str) -> CompanyRecords:
+    """Everything the calculators need for one company, as typed records."""
+    grants = [to_record(EquityGrant, row) for row in store.get_grants(company_id)]
+    schedule_ids = {grant.vesting_schedule_id for grant in grants if grant.vesting_schedule_id}
+    schedules = {row["id"]: to_record(VestingSchedule, row) for row in store.get_vesting_schedules(schedule_ids)}
+    return CompanyRecords(
+        stakeholders=[to_record(Stakeholder, row) for row in store.get_stakeholders(company_id)],
+        share_classes=[to_record(ShareClass, row) for row in store.get_share_classes(company_id)],
+        grants=grants,
+        safes=[to_record(SAFE, row) for row in store.get_safes(company_id)],
+        notes=[to_record(ConvertibleNote, row) for row in store.get_notes(company_id)],
+        valuations=[to_record(Valuation, row) for row in store.get_valuations(company_id)],
+        vesting_schedules=schedules,
+    )
+
+
+def vesting_preset(name: str, cliff_months: int = 12, vesting_months: int = 48) -> VestingSchedule | None:
+    """A schedule for a preset name, or None for no vesting (the grant is fully vested when issued).
+
+    ``4y1c``: monthly over ``vesting_months`` after a ``cliff_months`` cliff (defaults 48 and 12).
+    ``4y``: monthly over ``vesting_months``, no cliff. ``immediate`` and ``none``: no schedule.
+    """
+    import uuid
+
+    preset = (name or "").strip().lower()
+    if preset in ("immediate", "none"):
+        return None
+    if preset == "4y1c":
+        return VestingSchedule(id=str(uuid.uuid4())[:8], type=VestingType.CLIFF, cliff_months=cliff_months, vesting_months=vesting_months)
+    if preset == "4y":
+        return VestingSchedule(id=str(uuid.uuid4())[:8], type=VestingType.LINEAR, cliff_months=0, vesting_months=vesting_months)
+    raise ValueError(f"unknown vesting preset {name!r}; use 4y1c, 4y, immediate or none")
