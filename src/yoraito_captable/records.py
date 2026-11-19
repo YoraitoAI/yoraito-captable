@@ -88,3 +88,22 @@ def vesting_preset(name: str, cliff_months: int = 12, vesting_months: int = 48) 
     if preset == "4y":
         return VestingSchedule(id=str(uuid.uuid4())[:8], type=VestingType.LINEAR, cliff_months=0, vesting_months=vesting_months)
     raise ValueError(f"unknown vesting preset {name!r}; use 4y1c, 4y, immediate or none")
+
+
+def scenario_holders(records: CompanyRecords, as_of_date: str = "") -> tuple[list, int]:
+    """Each stakeholder's fully diluted shares (options, unvested RSUs, SAFEs and notes as converted) for a priced
+    round, and the fully diluted total."""
+    from .dilution import Shareholder
+    from .ownership import calculate_ownership
+
+    result = calculate_ownership("", records.stakeholders, records.share_classes, records.grants, records.vesting_schedules,
+                                 records.safes, records.notes, [], as_of_date, True)
+    holders = [Shareholder(row["name"], row["shares"], row["type"]) for row in result["stakeholders"] if row["shares"]]
+    return holders, result["total_fully_diluted"]
+
+
+def waterfall_holders(records: CompanyRecords, as_of_date: str = "") -> list:
+    from .ownership import exit_holders
+
+    return exit_holders(records.stakeholders, records.share_classes, records.grants, records.vesting_schedules,
+                        records.safes, records.notes, as_of_date)

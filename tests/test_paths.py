@@ -62,9 +62,12 @@ def test_mcp_grants_vest_on_their_schedule():
 def test_cli_fully_diluted_can_be_turned_off(capsys):
     company = company_with_founder_and_employee()
     cli.main(["ownership", company, "--date", "2026-01-01"])
-    assert "Total issued shares: 10,000" in capsys.readouterr().out
+    out = capsys.readouterr().out
+    assert "Issued shares: 9,000" in out and "Fully diluted shares: 10,000" in out and "Percentages of: fully diluted" in out
+    assert "90.00%" in out
     cli.main(["ownership", company, "--date", "2026-01-01", "--no-fully-diluted"])
-    assert "Total issued shares: 9,000" in capsys.readouterr().out
+    out = capsys.readouterr().out
+    assert "Percentages of: issued" in out and "100.00%" in out
 
 
 def test_cli_vesting_presets(capsys):
