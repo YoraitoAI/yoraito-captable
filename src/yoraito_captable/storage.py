@@ -23,7 +23,18 @@ class CapTableStore:
             db_path = str(app_dir("captable") / "data.duckdb")
         Path(db_path).parent.mkdir(parents=True, exist_ok=True)
         self.db_path = db_path
-        self.conn = duckdb.connect(db_path)
+        try:
+            self.conn = duckdb.connect(db_path)
+        except duckdb.IOException as error:
+            text = str(error).lower()
+            # Linux and macOS say "Could not set lock on file"; Windows says the file "is being used by another
+            # process" and "is already open in" that process.
+            if "lock" in text or "already open" in text or "used by another process" in text:
+                raise RuntimeError(
+                    f"The cap table database {db_path} is open in another yoraito-captable process (the web app, the "
+                    "MCP server or a CLI command). DuckDB lets one process write at a time; close the other one, or "
+                    "use it instead.") from error
+            raise
         self._ensure_schema()
 
     def _ensure_schema(self):
@@ -270,6 +281,8 @@ class CapTableStore:
         self.conn.close()
 
     def query(self, sql: str):
+        """Any SQL, for scripts and tests on the user's own machine. Not exposed through MCP or the web app."""
         rows = self.conn.execute(sql).fetchall()
         cols = [d[0] for d in self.conn.description]
         return [dict(zip(cols, r)) for r in rows]
+

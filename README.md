@@ -5,8 +5,8 @@ Like Carta but free. Track equity, vesting, SAFEs, dilution modeling, 409A valua
 ## Quick Start
 
 ```bash
-# Install
-pip install yoraito-captable
+# Install (not on PyPI; yoraito-core comes from the private YoraitoAI repo, so git needs access to it)
+uv tool install git+https://github.com/YoraitoAI/yoraito-captable
 
 # Create company
 yoraito-captable company create "Acme Inc" --date 2026-01-01
@@ -51,19 +51,20 @@ yoraito-captable-mcp
 - **Share classes** — common, preferred, options, warrants, RSUs, RSAs
 - **Equity grants** — ISO, NSO, RSU, RSA, SAR with vesting schedules (cliff, linear, milestone, custom)
 - **Vesting calculator** — cliff, linear, milestone, custom schedules
-- **SAFE tracking** — pre-money, post-money, cap, discount, MFN
-- **Convertible notes** — principal, interest, maturity, conversion
-- **409A valuations** — FMV tracking, compliance
-- **Dilution modeling** — what-if scenarios, ownership changes
-- **Exit waterfall** — proceeds distribution by share class
-- **Ownership summary** — issued, vested, fully-diluted percentages
-- **DuckDB storage** — local, no database setup (uses ~/.yoraito/captable/)
+- **SAFE tracking** — pre-money and post-money, cap, discount; converted at their own terms (the MFN flag is stored, not applied)
+- **Convertible notes** — principal plus simple interest from the issue date, cap, discount
+- **409A valuations** — FMV tracking; option grants checked against them
+- **Dilution modeling** — priced rounds with the new option pool in the pre-money
+- **Exit waterfall** — non-participating liquidation preferences (pari passu), conversion when it pays more, options net of exercise price
+- **Ownership summary** — issued and fully diluted shares, vested shares
+- **Compliance and anomaly checks** — done by code: options without a current 409A or below FMV, ISOs to non-employees, missing board approvals, expired grants still active, SAFEs without terms
+- **DuckDB storage** — local, no database setup (`~/.yoraito/captable/data.duckdb`); one process writes at a time
 - **Web UI** — create companies, view ownership
-- **MCP server** — 13 tools for AI agents
+- **MCP server** — 14 tools for AI agents; tools that change the cap table are marked as writes
 - **CLI** — full command-line interface
-- **AI integration** — grant suggestions, compliance checks, anomaly detection, scenario explanations
+- **AI notes** (optional) — grant-size proposals, extra compliance and anomaly notes, scenario explanations
 - **BYOAI** — OpenAI, Anthropic, Ollama, any OpenAI-compatible endpoint
-- **100% local** — no cloud, no data leaves your machine
+- **Local data** — the cap table stays on your machine. The optional AI notes send it to the model you configure, with stakeholder names and emails replaced by labels; with Ollama nothing leaves the machine
 
 ## AI Integration
 
@@ -74,29 +75,26 @@ export YORAITO_AI_MODEL=llama3.2   # or gpt-4o, claude-sonnet-4-20250514
 export YORAITO_AI_BASE_URL=http://localhost:11434/v1
 ```
 
-AI proposes, code executes. AI never calculates numbers.
+## AI boundary
 
-## AI Boundary (Non-Negotiable)
-
-- AI proposes equity actions. Code calculates. No AI-generated numbers.
-- No AI-generated numbers. Every number comes from code.
-- Human approval for writes.
-- Evidence trail for every action.
+- **Code calculates.** Ownership, conversions, dilution, waterfalls and the compliance and anomaly findings come from code. The model adds notes on top and is told not to compute numbers.
+- **A grant-size suggestion is an AI proposal**, returned marked as one ("AI proposal", with a note to review it), and never recorded by itself.
+- **No names or emails reach the model.** Stakeholders are sent as "Stakeholder 1 (employee)" and the names are put back locally. A cap table too large for one request is refused, not cut short.
+- **Failures are said.** With no model configured, or a model error, the code's findings are still returned with `ai_error` explaining why there are no notes.
+- **Writes are marked.** MCP tools that change the cap table carry write annotations, so AI clients ask the user before calling them. The CLI and web app act on the user's own commands.
 
 ## Open-Source Dependencies
 
-- **yoraito-core** — shared paths, money handling, DuckDB storage patterns
-- **Shoobx/pyocf** (MIT, Python) — Python bindings for OCF (Open Cap Table Format)
-- **Open-Cap-Table-Coalition/Open-Cap-Format-OCF** (OCF standard) — data interchange standard
-- **Open-Cap-Table-Coalition/ocx** (Apache-2.0, TypeScript) — OCF to Excel conversion
-- **captableinc/captable** (AGPL-3.0, TypeScript) — Study only (AGPL, cannot fork)
+- **yoraito-core** — shared paths (the data folder)
+
+Considered, not used yet: Shoobx/pyocf and the Open Cap Table Format (OCF) for import and export, and OCF's ocx for Excel export. captableinc/captable (AGPL-3.0) is for study only.
 
 ## Architecture
 
 - **Backend**: Python (FastAPI)
 - **Vesting**: Custom Python (cliff, linear, milestone, custom)
 - **Dilution**: Custom Python (ownership modeling, waterfall)
-- **Database**: DuckDB (local, on Parquet files)
+- **Database**: DuckDB (one local file)
 - **Frontend**: Single-page HTML/JS (no build step)
 - **MCP Server**: Python (mcp library), stdio transport
 - **AI**: OpenAI-compatible endpoints
@@ -104,8 +102,8 @@ AI proposes, code executes. AI never calculates numbers.
 ## Development
 
 ```bash
-pip install -e ".[dev,ai]"
-pytest  # 25+ tests
+uv sync --extra ai       # yoraito-core comes from GitHub (pinned in uv.lock); you need access to YoraitoAI
+uv run pytest            # each test uses its own YORAITO_HOME
 ```
 
 ## License

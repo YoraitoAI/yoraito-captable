@@ -8,6 +8,7 @@ from pathlib import Path
 from typing import Any
 
 from mcp.server.mcpserver import MCPServer
+from mcp.types import ToolAnnotations
 
 from yoraito_captable.storage import CapTableStore
 from yoraito_captable.models import Company, Stakeholder, ShareClass, EquityGrant, SAFE, Valuation, StakeholderType, ShareClassType, GrantType, SAFEType
@@ -17,8 +18,12 @@ from yoraito_captable.dilution import calculate_dilution, DilutionScenario, wate
 
 mcp = MCPServer("yoraito-captable")
 
+# Writes change the cap table; AI clients use these hints to ask the user before calling one.
+READ = ToolAnnotations(read_only_hint=True, open_world_hint=False)
+WRITE = ToolAnnotations(read_only_hint=False, destructive_hint=False, open_world_hint=False)
 
-@mcp.tool()
+
+@mcp.tool(annotations=WRITE)
 def captable_create_company(name: str, incorporation_date: str = "", jurisdiction: str = "US") -> str:
     """Create a new company in the cap table."""
     store = CapTableStore()
@@ -29,7 +34,7 @@ def captable_create_company(name: str, incorporation_date: str = "", jurisdictio
     return json.dumps({"id": company.id, "name": company.name}, indent=2)
 
 
-@mcp.tool()
+@mcp.tool(annotations=WRITE)
 def captable_add_stakeholder(company_id: str, name: str, type: str = "employee", email: str = "") -> str:
     """Add a stakeholder (founder, investor, employee, advisor, board)."""
     store = CapTableStore()
@@ -40,7 +45,7 @@ def captable_add_stakeholder(company_id: str, name: str, type: str = "employee",
     return json.dumps({"id": sh.id, "name": sh.name, "type": sh.type.value}, indent=2)
 
 
-@mcp.tool()
+@mcp.tool(annotations=WRITE)
 def captable_add_share_class(company_id: str, name: str, type: str = "common", par_value: float = 0.0001,
                              issue_price: float = 0.0, liquidation_pref: float = 1.0) -> str:
     """Add a share class (common, preferred, option, warrant, rsu, rsa). For preferred stock give the original
@@ -54,7 +59,7 @@ def captable_add_share_class(company_id: str, name: str, type: str = "common", p
     return json.dumps({"id": sc.id, "name": sc.name, "type": sc.type.value}, indent=2)
 
 
-@mcp.tool()
+@mcp.tool(annotations=WRITE)
 def captable_issue_grant(company_id: str, stakeholder_id: str, share_class_id: str, quantity: int,
                          grant_type: str = "iso", grant_date: str = "", exercise_price: float = 0.0,
                          vesting: str = "4y1c", cliff_months: int = 12, vesting_months: int = 48,
@@ -81,7 +86,7 @@ def captable_issue_grant(company_id: str, stakeholder_id: str, share_class_id: s
                        "vesting_schedule_id": grant.vesting_schedule_id}, indent=2)
 
 
-@mcp.tool()
+@mcp.tool(annotations=WRITE)
 def captable_add_safe(company_id: str, investor_id: str, amount: float, cap: float = 0.0,
                       discount: float = 0.0, date: str = "", type: str = "post_money") -> str:
     """Record a SAFE investment."""
@@ -94,7 +99,7 @@ def captable_add_safe(company_id: str, investor_id: str, amount: float, cap: flo
     return json.dumps({"id": safe.id, "amount": safe.amount, "type": safe.type.value}, indent=2)
 
 
-@mcp.tool()
+@mcp.tool(annotations=WRITE)
 def captable_add_note(company_id: str, investor_id: str, principal: float, interest_rate: float = 0.0,
                       issue_date: str = "", maturity_date: str = "", cap: float = 0.0, discount: float = 0.0) -> str:
     """Record a convertible note. interest_rate is simple annual interest as a fraction (0.08 for 8%), accrued from
@@ -113,7 +118,7 @@ def captable_add_note(company_id: str, investor_id: str, principal: float, inter
     return json.dumps({"id": note.id, "principal": note.principal, "issue_date": note.issue_date}, indent=2)
 
 
-@mcp.tool()
+@mcp.tool(annotations=WRITE)
 def captable_track_valuation(company_id: str, fmv_per_share: float, date: str = "", provider: str = "") -> str:
     """Record a 409A valuation."""
     store = CapTableStore()
@@ -125,7 +130,7 @@ def captable_track_valuation(company_id: str, fmv_per_share: float, date: str = 
     return json.dumps({"id": val.id, "fmv_per_share": val.fmv_per_share, "date": val.date}, indent=2)
 
 
-@mcp.tool()
+@mcp.tool(annotations=READ)
 def captable_ownership(company_id: str, as_of_date: str = "", fully_diluted: bool = True,
                        round_price_per_share: float = 0.0) -> str:
     """Ownership on a fully diluted or issued basis. SAFEs and notes convert at their cap (or, with
@@ -151,7 +156,7 @@ def _records(company_id: str):
         store.close()
 
 
-@mcp.tool()
+@mcp.tool(annotations=READ)
 def captable_scenario(company_id: str, name: str, investment: float = 0, pre_money: float = 0, option_pool: float = 0) -> str:
     """Model a priced round on the fully diluted cap table. option_pool is the new pool as a percentage of the
     post-money shares, created in the pre-money."""
@@ -173,7 +178,7 @@ def captable_scenario(company_id: str, name: str, investment: float = 0, pre_mon
     }, indent=2)
 
 
-@mcp.tool()
+@mcp.tool(annotations=READ)
 def captable_waterfall(company_id: str, exit_price: float) -> str:
     """Exit waterfall: preferred stock takes its liquidation preference or converts when that pays more; options are
     paid net of their exercise price; SAFEs and notes take their amount or convert."""
@@ -181,43 +186,32 @@ def captable_waterfall(company_id: str, exit_price: float) -> str:
     return json.dumps(waterfall_analysis(exit_price, waterfall_holders(_records(company_id))), indent=2)
 
 
-@mcp.tool()
+@mcp.tool(annotations=READ)
 def captable_suggest_grant(role: str, level: str, stage: str) -> str:
-    """AI suggests an equity grant size based on role, level, and company stage."""
+    """An AI model's proposal for a grant size (role, level, company stage). It is an opinion marked as such, not a
+    calculation, and nothing is recorded."""
     from yoraito_captable.ai import suggest_grant_size
-    result = suggest_grant_size(role, level, stage)
-    return json.dumps({"suggestion": result}, indent=2)
+    return json.dumps(suggest_grant_size(role, level, stage), indent=2)
 
 
-@mcp.tool()
+@mcp.tool(annotations=READ)
 def captable_check_compliance(company_id: str) -> str:
-    """AI checks 409A and ASC 718 compliance for a company."""
-    store = CapTableStore()
-    stakeholders = store.get_stakeholders(company_id)
-    grants = store.get_grants(company_id)
-    valuations = store.get_valuations(company_id)
-    store.close()
-    data = {"stakeholders": stakeholders, "grants": grants, "valuations": valuations}
+    """409A and approval findings computed from the cap table (options without a current 409A, below FMV, ISOs to
+    non-employees, missing board approvals), plus an AI model's notes when one is configured. The model sees no
+    names or emails."""
     from yoraito_captable.ai import check_compliance
-    issues = check_compliance(data)
-    return json.dumps({"issues": issues}, indent=2)
+    return json.dumps(check_compliance(_records(company_id)), indent=2)
 
 
-@mcp.tool()
+@mcp.tool(annotations=READ)
 def captable_detect_anomalies(company_id: str) -> str:
-    """AI detects unusual patterns in the cap table."""
-    store = CapTableStore()
-    stakeholders = store.get_stakeholders(company_id)
-    grants = store.get_grants(company_id)
-    safes = store.get_safes(company_id)
-    store.close()
-    data = {"stakeholders": stakeholders, "grants": grants, "safes": safes}
+    """Unusual patterns found by code (very large grants, expired grants still active, SAFEs without terms, duplicate
+    grants, concentration), plus an AI model's notes when one is configured. The model sees no names or emails."""
     from yoraito_captable.ai import detect_anomalies
-    anomalies = detect_anomalies(data)
-    return json.dumps({"anomalies": anomalies}, indent=2)
+    return json.dumps(detect_anomalies(_records(company_id)), indent=2)
 
 
-@mcp.tool()
+@mcp.tool(annotations=READ)
 def captable_explain_scenario(company_id: str, investment: float = 0, pre_money: float = 0, option_pool: float = 0) -> str:
     """AI explains a dilution scenario in plain English. The numbers come from the scenario calculation."""
     from yoraito_captable.records import scenario_holders
