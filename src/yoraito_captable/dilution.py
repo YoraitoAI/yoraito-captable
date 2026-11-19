@@ -1,9 +1,8 @@
-"""Dilution modeling for yoraito-captable."""
+"""Dilution modeling and exit waterfalls for yoraito-captable."""
 
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from typing import Any
 
 
 @dataclass
@@ -11,15 +10,17 @@ class Shareholder:
     name: str
     shares: int
     type: str = "common"  # common, preferred, option
+    preference: float = 0.0      # preferred: what it takes before common (shares x issue price x multiple)
+    exercise_price: float = 0.0  # option: paid per share on exercise
 
 
 @dataclass
 class DilutionScenario:
-    """A dilution scenario (e.g., new funding round)."""
+    """A priced round."""
     name: str
     pre_money_valuation: float = 0.0
     investment_amount: float = 0.0
-    new_option_pool_pct: float = 0.0  # new option pool as % of post-money
+    new_option_pool_pct: float = 0.0  # the pool's size after the round, as % of post-money fully diluted shares
     existing_shares: int = 0
     existing_option_pool: int = 0
 
@@ -41,94 +42,105 @@ class DilutionResult:
 
 
 def calculate_dilution(scenario: DilutionScenario, shareholders: list[Shareholder]) -> DilutionResult:
-    """Calculate ownership dilution for a funding scenario."""
+    """Ownership before and after a priced round.
+
+    The new option pool is created before the money comes in (in the pre-money), as term sheets usually ask: it
+    dilutes the existing holders, not the new investor, who gets exactly investment / post-money. With E existing
+    shares, pool fraction p and investor fraction i = investment / post-money, the post-round total is E / (1 - p - i).
+    """
     result = DilutionResult(scenario_name=scenario.name)
-
-    total_existing = scenario.existing_shares + scenario.existing_option_pool
-    if total_existing == 0:
+    existing = scenario.existing_shares + scenario.existing_option_pool
+    if existing <= 0 or scenario.pre_money_valuation <= 0:
         return result
-
+    pool = scenario.new_option_pool_pct / 100
+    post_money = scenario.pre_money_valuation + scenario.investment_amount
+    investor = scenario.investment_amount / post_money
+    if pool < 0 or pool + investor >= 1:
+        raise ValueError("the new pool and the investor together would own 100% or more")
+    total = existing / (1 - pool - investor)
     result.pre_money_valuation = scenario.pre_money_valuation
     result.investment_amount = scenario.investment_amount
-    result.post_money_valuation = scenario.pre_money_valuation + scenario.investment_amount
+    result.post_money_valuation = post_money
+    result.new_option_pool_shares = round(total * pool)
+    result.new_shares_issued = round(total * investor)
+    result.total_shares_post = existing + result.new_option_pool_shares + result.new_shares_issued
+    result.price_per_share = scenario.pre_money_valuation / (existing + result.new_option_pool_shares)
 
-    if result.post_money_valuation == 0:
-        return result
-
-    result.price_per_share = result.pre_money_valuation / total_existing
-
-    if result.price_per_share == 0:
-        return result
-
-    result.new_shares_issued = int(scenario.investment_amount / result.price_per_share)
-
-    # New option pool
-    if scenario.new_option_pool_pct > 0:
-        result.new_option_pool_shares = int(
-            (scenario.new_option_pool_pct / 100) * (total_existing + result.new_shares_issued) / (1 - scenario.new_option_pool_pct / 100)
-        )
-
-    result.total_shares_post = total_existing + result.new_shares_issued + result.new_option_pool_shares
-
-    # Ownership before
-    for sh in shareholders:
-        result.ownership_before[sh.name] = round(sh.shares / total_existing * 100, 2)
-
-    # Ownership after
-    for sh in shareholders:
-        result.ownership_after[sh.name] = round(sh.shares / result.total_shares_post * 100, 2)
-        result.dilution_impact[sh.name] = round(result.ownership_after[sh.name] - result.ownership_before[sh.name], 2)
-
-    # Investor ownership
-    result.ownership_after["New Investor"] = round(result.new_shares_issued / result.total_shares_post * 100, 2)
+    for holder in shareholders:
+        result.ownership_before[holder.name] = round(holder.shares / existing * 100, 2)
+        result.ownership_after[holder.name] = round(holder.shares / result.total_shares_post * 100, 2)
+        result.dilution_impact[holder.name] = round(result.ownership_after[holder.name] - result.ownership_before[holder.name], 2)
     result.ownership_before["New Investor"] = 0.0
-
-    # Option pool
-    if result.new_option_pool_shares > 0:
+    result.ownership_after["New Investor"] = round(result.new_shares_issued / result.total_shares_post * 100, 2)
+    if result.new_option_pool_shares:
         result.ownership_after["Option Pool (new)"] = round(result.new_option_pool_shares / result.total_shares_post * 100, 2)
-
     return result
+
+
+def _common_price(remaining: float, common: list[Shareholder], options: list[Shareholder]) -> float:
+    """The price per common share at which common stock and in-the-money options (paying their exercise price
+    out of their proceeds) share ``remaining`` exactly."""
+    def paid(price: float) -> float:
+        return (sum(h.shares for h in common) * price
+                + sum(h.shares * max(0.0, price - h.exercise_price) for h in options))
+    low, high = 0.0, max(remaining, 1.0)
+    while paid(high) < remaining:
+        high *= 2
+    for _ in range(200):
+        middle = (low + high) / 2
+        if paid(middle) < remaining:
+            low = middle
+        else:
+            high = middle
+    return high
 
 
 def waterfall_analysis(
     exit_price: float,
     shareholders: list[Shareholder],
-    share_classes: list[dict],
+    share_classes: list[dict] | None = None,
     liquidation_prefs: dict[str, float] | None = None,
 ) -> dict:
-    """Calculate proceeds distribution in an exit scenario.
+    """Proceeds of an exit with non-participating liquidation preferences, paid pari passu.
 
-    Args:
-        exit_price: Total exit price
-        shareholders: List of shareholders with shares
-        share_classes: List of share class definitions
-        liquidation_prefs: Dict of share_class -> liquidation preference multiple
-
-    Returns:
-        Dict with proceeds per shareholder and per share class.
+    Each preferred holder takes its preference first, or converts to common when that pays more. Options are paid the
+    common price less their exercise price, and only when that is positive. ``liquidation_prefs`` (type -> multiple)
+    scales the preferences of holders of that type, for callers that keep the multiple separately.
     """
     liquidation_prefs = liquidation_prefs or {}
+    holders = [Shareholder(h.name, h.shares, h.type, h.preference * liquidation_prefs.get(h.type, 1.0), h.exercise_price) for h in shareholders]
+    preferred = [h for h in holders if h.type == "preferred" and h.preference > 0]
+    position = {id(h): i for i, h in enumerate(preferred)}  # by identity: two holders may hold the same numbers
+    converting: set[int] = set()
+    while True:
+        claims = [h for i, h in enumerate(preferred) if i not in converting]
+        claimed = sum(h.preference for h in claims)
+        proceeds = {id(h): 0.0 for h in holders}
+        if exit_price <= claimed:
+            for h in claims:
+                proceeds[id(h)] = exit_price * h.preference / claimed if claimed else 0.0
+            price = 0.0
+        else:
+            for h in claims:
+                proceeds[id(h)] = h.preference
+            common = [h for h in holders if h.type != "option" and (id(h) not in position or position[id(h)] in converting)]
+            options = [h for h in holders if h.type == "option"]
+            price = _common_price(exit_price - claimed, common, options) if (common or options) else 0.0
+            for h in common:
+                proceeds[id(h)] = h.shares * price
+            for h in options:
+                proceeds[id(h)] = h.shares * max(0.0, price - h.exercise_price)
+        better = [i for i, h in enumerate(preferred) if i not in converting and h.shares * price > h.preference]
+        if not better:
+            break
+        converting.update(better)
 
-    # Calculate total shares
-    total_shares = sum(sh.shares for sh in shareholders)
-    if total_shares == 0:
-        return {"total_proceeds": exit_price, "distribution": []}
-
-    # Simple pro-rata distribution (no preferences for now)
-    distribution = []
-    for sh in shareholders:
-        pct = sh.shares / total_shares
-        proceeds = exit_price * pct
-        distribution.append({
-            "name": sh.name,
-            "type": sh.type,
-            "shares": sh.shares,
-            "percentage": round(pct * 100, 2),
-            "proceeds": round(proceeds, 2),
-        })
-
-    return {
-        "total_proceeds": exit_price,
-        "total_shares": total_shares,
-        "distribution": distribution,
-    }
+    total_shares = sum(h.shares for h in holders)
+    distribution = [{
+        "name": h.name, "type": h.type, "shares": h.shares,
+        "percentage": round(h.shares / total_shares * 100, 2) if total_shares else 0.0,
+        "preference": round(h.preference, 2),
+        "converted": id(h) in position and position[id(h)] in converting,
+        "proceeds": round(proceeds[id(h)], 2),
+    } for h in holders]
+    return {"total_proceeds": exit_price, "total_shares": total_shares, "price_per_common_share": round(price, 6), "distribution": distribution}

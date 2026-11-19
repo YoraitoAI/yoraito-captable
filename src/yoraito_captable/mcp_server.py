@@ -41,11 +41,14 @@ def captable_add_stakeholder(company_id: str, name: str, type: str = "employee",
 
 
 @mcp.tool()
-def captable_add_share_class(company_id: str, name: str, type: str = "common", par_value: float = 0.0001) -> str:
-    """Add a share class (common, preferred, option, warrant, rsu, rsa)."""
+def captable_add_share_class(company_id: str, name: str, type: str = "common", par_value: float = 0.0001,
+                             issue_price: float = 0.0, liquidation_pref: float = 1.0) -> str:
+    """Add a share class (common, preferred, option, warrant, rsu, rsa). For preferred stock give the original
+    issue_price per share and the liquidation_pref multiple; the exit waterfall pays shares x issue_price x multiple."""
     store = CapTableStore()
     sc = ShareClass(id=str(uuid.uuid4())[:8], company_id=company_id, name=name,
-                    type=ShareClassType(type), par_value=par_value)
+                    type=ShareClassType(type), par_value=par_value, issue_price=issue_price,
+                    liquidation_pref=liquidation_pref)
     store.save_share_class(sc)
     store.close()
     return json.dumps({"id": sc.id, "name": sc.name, "type": sc.type.value}, indent=2)
@@ -92,6 +95,25 @@ def captable_add_safe(company_id: str, investor_id: str, amount: float, cap: flo
 
 
 @mcp.tool()
+def captable_add_note(company_id: str, investor_id: str, principal: float, interest_rate: float = 0.0,
+                      issue_date: str = "", maturity_date: str = "", cap: float = 0.0, discount: float = 0.0) -> str:
+    """Record a convertible note. interest_rate is simple annual interest as a fraction (0.08 for 8%), accrued from
+    issue_date (YYYY-MM-DD); cap and discount (a fraction) set its conversion price."""
+    from datetime import date as _date
+    from yoraito_captable.models import ConvertibleNote
+    note = ConvertibleNote(id=str(uuid.uuid4())[:8], company_id=company_id, investor_id=investor_id, principal=principal,
+                           interest_rate=interest_rate, issue_date=issue_date or _date.today().isoformat(),
+                           maturity_date=maturity_date, conversion_cap=cap if cap > 0 else None,
+                           conversion_discount=discount if discount > 0 else None)
+    store = CapTableStore()
+    try:
+        store.save_note(note)
+    finally:
+        store.close()
+    return json.dumps({"id": note.id, "principal": note.principal, "issue_date": note.issue_date}, indent=2)
+
+
+@mcp.tool()
 def captable_track_valuation(company_id: str, fmv_per_share: float, date: str = "", provider: str = "") -> str:
     """Record a 409A valuation."""
     store = CapTableStore()
@@ -104,8 +126,10 @@ def captable_track_valuation(company_id: str, fmv_per_share: float, date: str = 
 
 
 @mcp.tool()
-def captable_ownership(company_id: str, as_of_date: str = "", fully_diluted: bool = True) -> str:
-    """Get ownership summary for a company."""
+def captable_ownership(company_id: str, as_of_date: str = "", fully_diluted: bool = True,
+                       round_price_per_share: float = 0.0) -> str:
+    """Ownership on a fully diluted or issued basis. SAFEs and notes convert at their cap (or, with
+    round_price_per_share, the lower of the cap price and the discounted round price)."""
     from yoraito_captable.records import load_company
     store = CapTableStore()
     try:
@@ -114,28 +138,27 @@ def captable_ownership(company_id: str, as_of_date: str = "", fully_diluted: boo
         store.close()
     result = calculate_ownership(company_id, records.stakeholders, records.share_classes, records.grants,
                                  records.vesting_schedules, records.safes, records.notes, records.valuations,
-                                 as_of_date, fully_diluted)
+                                 as_of_date, fully_diluted, round_price_per_share or None)
     return json.dumps(result, indent=2)
+
+
+def _records(company_id: str):
+    from yoraito_captable.records import load_company
+    store = CapTableStore()
+    try:
+        return load_company(store, company_id)
+    finally:
+        store.close()
 
 
 @mcp.tool()
 def captable_scenario(company_id: str, name: str, investment: float = 0, pre_money: float = 0, option_pool: float = 0) -> str:
-    """Model a dilution scenario."""
-    store = CapTableStore()
-    stakeholders = store.get_stakeholders(company_id)
-    grants = store.get_grants(company_id)
-    store.close()
-
-    from yoraito_captable.dilution import Shareholder as DilShareholder
-    sh_list = []
-    for s in stakeholders:
-        shares = sum(g["quantity"] for g in grants if g["stakeholder_id"] == s["id"] and g["status"] == "active")
-        sh_list.append(DilShareholder(name=s["name"], shares=shares, type=s["type"]))
-    total_shares = sum(g["quantity"] for g in grants if g["status"] == "active")
-
-    scenario = DilutionScenario(name=name, pre_money_valuation=pre_money, investment_amount=investment,
-                                new_option_pool_pct=option_pool, existing_shares=total_shares)
-    result = calculate_dilution(scenario, sh_list)
+    """Model a priced round on the fully diluted cap table. option_pool is the new pool as a percentage of the
+    post-money shares, created in the pre-money."""
+    from yoraito_captable.records import scenario_holders
+    holders, total = scenario_holders(_records(company_id))
+    result = calculate_dilution(DilutionScenario(name=name, pre_money_valuation=pre_money, investment_amount=investment,
+                                                 new_option_pool_pct=option_pool, existing_shares=total), holders)
     return json.dumps({
         "scenario": result.scenario_name,
         "pre_money": result.pre_money_valuation,
@@ -143,6 +166,7 @@ def captable_scenario(company_id: str, name: str, investment: float = 0, pre_mon
         "post_money": result.post_money_valuation,
         "price_per_share": result.price_per_share,
         "new_shares": result.new_shares_issued,
+        "new_option_pool_shares": result.new_option_pool_shares,
         "ownership_before": result.ownership_before,
         "ownership_after": result.ownership_after,
         "dilution_impact": result.dilution_impact,
@@ -151,21 +175,10 @@ def captable_scenario(company_id: str, name: str, investment: float = 0, pre_mon
 
 @mcp.tool()
 def captable_waterfall(company_id: str, exit_price: float) -> str:
-    """Run exit waterfall analysis."""
-    store = CapTableStore()
-    stakeholders = store.get_stakeholders(company_id)
-    grants = store.get_grants(company_id)
-    store.close()
-
-    from yoraito_captable.dilution import Shareholder as DilShareholder
-    sh_list = []
-    for s in stakeholders:
-        shares = sum(g["quantity"] for g in grants if g["stakeholder_id"] == s["id"] and g["status"] == "active")
-        sh_list.append(DilShareholder(name=s["name"], shares=shares, type=s["type"]))
-
-    result = waterfall_analysis(exit_price, sh_list, [])
-    return json.dumps(result, indent=2)
-
+    """Exit waterfall: preferred stock takes its liquidation preference or converts when that pays more; options are
+    paid net of their exercise price; SAFEs and notes take their amount or convert."""
+    from yoraito_captable.records import waterfall_holders
+    return json.dumps(waterfall_analysis(exit_price, waterfall_holders(_records(company_id))), indent=2)
 
 
 @mcp.tool()
@@ -206,29 +219,18 @@ def captable_detect_anomalies(company_id: str) -> str:
 
 @mcp.tool()
 def captable_explain_scenario(company_id: str, investment: float = 0, pre_money: float = 0, option_pool: float = 0) -> str:
-    """AI explains a dilution scenario in plain English."""
-    store = CapTableStore()
-    stakeholders = store.get_stakeholders(company_id)
-    grants = store.get_grants(company_id)
-    store.close()
-    from yoraito_captable.dilution import Shareholder as DilShareholder
-    sh_list = []
-    for s in stakeholders:
-        shares = sum(g["quantity"] for g in grants if g["stakeholder_id"] == s["id"] and g["status"] == "active")
-        sh_list.append(DilShareholder(name=s["name"], shares=shares, type=s["type"]))
-    total_shares = sum(g["quantity"] for g in grants if g["status"] == "active")
-    from yoraito_captable.dilution import DilutionScenario, calculate_dilution
-    scenario = DilutionScenario(name="Scenario", pre_money_valuation=pre_money, investment_amount=investment,
-                                new_option_pool_pct=option_pool, existing_shares=total_shares)
-    result = calculate_dilution(scenario, sh_list)
+    """AI explains a dilution scenario in plain English. The numbers come from the scenario calculation."""
+    from yoraito_captable.records import scenario_holders
+    holders, total = scenario_holders(_records(company_id))
+    result = calculate_dilution(DilutionScenario(name="Scenario", pre_money_valuation=pre_money, investment_amount=investment,
+                                                 new_option_pool_pct=option_pool, existing_shares=total), holders)
     from yoraito_captable.ai import explain_scenario
     explanation = explain_scenario({
-        "scenario": "Series A", "pre_money": pre_money, "investment": investment,
+        "scenario": "Priced round", "pre_money": pre_money, "investment": investment,
         "ownership_before": result.ownership_before, "ownership_after": result.ownership_after,
     })
     return json.dumps({"explanation": explanation, "ownership_before": result.ownership_before,
                        "ownership_after": result.ownership_after}, indent=2)
-
 
 
 def main():

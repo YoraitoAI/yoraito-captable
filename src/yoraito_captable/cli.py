@@ -50,6 +50,8 @@ def main(argv=None):
     sc_add.add_argument("name")
     sc_add.add_argument("--type", default="common", choices=["common", "preferred", "option", "warrant", "rsu", "rsa"])
     sc_add.add_argument("--par-value", type=float, default=0.0001)
+    sc_add.add_argument("--issue-price", type=float, default=0.0, help="preferred: original issue price per share")
+    sc_add.add_argument("--liquidation-pref", type=float, default=1.0, help="preferred: liquidation preference multiple")
 
     # grant
     g = sub.add_parser("grant", help="Manage equity grants")
@@ -80,6 +82,19 @@ def main(argv=None):
     safe_add.add_argument("--date", default="")
     safe_add.add_argument("--type", default="post_money", choices=["pre_money", "post_money"])
 
+    # convertible note
+    note = sub.add_parser("note", help="Manage convertible notes")
+    note_sub = note.add_subparsers(dest="action")
+    note_add = note_sub.add_parser("add", help="Add convertible note")
+    note_add.add_argument("company_id")
+    note_add.add_argument("investor_id")
+    note_add.add_argument("principal", type=float)
+    note_add.add_argument("--interest", type=float, default=0.0, help="simple annual interest as a fraction, 0.08 for 8%%")
+    note_add.add_argument("--date", default="", help="issue date, YYYY-MM-DD (interest accrues from it)")
+    note_add.add_argument("--maturity", default="")
+    note_add.add_argument("--cap", type=float, default=None)
+    note_add.add_argument("--discount", type=float, default=None, help="as a fraction, 0.2 for 20%%")
+
     # valuation
     val = sub.add_parser("valuation", help="Manage 409A valuations")
     val_sub = val.add_subparsers(dest="action")
@@ -95,7 +110,8 @@ def main(argv=None):
     own.add_argument("company_id")
     own.add_argument("--date", default="")
     own.add_argument("--fully-diluted", action=argparse.BooleanOptionalAction, default=True,
-                     help="count options and RSUs (default); --no-fully-diluted counts issued shares only")
+                     help="count options, RSUs, SAFEs and notes (default); --no-fully-diluted counts issued shares only")
+    own.add_argument("--round-price", type=float, default=None, help="price per share of a priced round, for SAFE and note discounts")
 
     # scenario
     scn = sub.add_parser("scenario", help="Model dilution scenario")
@@ -144,7 +160,8 @@ def main(argv=None):
 
     elif args.cmd == "share-class" and args.action == "add":
         store = CapTableStore()
-        sc = ShareClass(id=gen_id(), company_id=args.company_id, name=args.name, type=ShareClassType(args.type), par_value=args.par_value, created_at=__import__("datetime").datetime.now().isoformat())
+        sc = ShareClass(id=gen_id(), company_id=args.company_id, name=args.name, type=ShareClassType(args.type), par_value=args.par_value,
+                        issue_price=args.issue_price, liquidation_pref=args.liquidation_pref, created_at=__import__("datetime").datetime.now().isoformat())
         store.save_share_class(sc)
         store.close()
         print(f"Added share class: {sc.name} ({sc.type.value})")
@@ -177,6 +194,17 @@ def main(argv=None):
         store.close()
         print(f"Added SAFE: ${safe.amount:,.2f} from {safe.investor_id} (id: {safe.id})")
 
+    elif args.cmd == "note" and args.action == "add":
+        from .models import ConvertibleNote
+        store = CapTableStore()
+        note = ConvertibleNote(id=gen_id(), company_id=args.company_id, investor_id=args.investor_id, principal=args.principal,
+                               interest_rate=args.interest, issue_date=args.date or date.today().isoformat(),
+                               maturity_date=args.maturity, conversion_cap=args.cap, conversion_discount=args.discount,
+                               created_at=__import__("datetime").datetime.now().isoformat())
+        store.save_note(note)
+        store.close()
+        print(f"Added note: {note.principal:,.2f} from {note.investor_id} (id: {note.id})")
+
     elif args.cmd == "valuation" and args.action == "add":
         store = CapTableStore()
         val = Valuation(id=gen_id(), company_id=args.company_id, date=args.date or date.today().isoformat(),
@@ -195,39 +223,26 @@ def main(argv=None):
 
         result = calculate_ownership(company_id, records.stakeholders, records.share_classes, records.grants,
                                      records.vesting_schedules, records.safes, records.notes, records.valuations,
-                                     args.date, args.fully_diluted)
-        print(f"\nOwnership Summary (as of {result['as_of_date'] or 'today'}):")
-        print(f"  Total issued shares: {result['total_issued']:,}")
-        print(f"  Total vested: {result['total_vested']:,}")
-        print(f"  Fully diluted: {result['fully_diluted']}")
+                                     args.date, args.fully_diluted, args.round_price)
+        print(f"\nOwnership Summary (as of {result['as_of_date']}):")
+        print(f"  Issued shares: {result['total_issued']:,}")
+        print(f"  Fully diluted shares: {result['total_fully_diluted']:,}")
+        print(f"  Percentages of: {'fully diluted' if result['fully_diluted'] else 'issued'} shares")
         print()
         print(f"  {'Stakeholder':<25} {'Type':<12} {'Shares':>10} {'Vested':>10} {'%':>8}")
         print(f"  {'-'*25} {'-'*12} {'-'*10} {'-'*10} {'-'*8}")
         for sh in result["stakeholders"]:
             print(f"  {sh['name']:<25} {sh['type']:<12} {sh['shares']:>10,} {sh['vested']:>10,} {sh['percentage']:>7.2f}%")
+        for entry in result["convertibles"]:
+            if entry.get("remark"):
+                print(f"  Note: {entry['kind'].upper()} {entry['id']} {entry['remark']}.")
 
     elif args.cmd == "scenario":
+        from .records import load_company, scenario_holders
         store = CapTableStore()
-        company_id = args.company_id
-        stakeholders = store.get_stakeholders(company_id)
-        sh_list = []
-        for s in stakeholders:
-            sd = {k: v for k, v in s.items() if k in Stakeholder.__dataclass_fields__}
-            sd["type"] = StakeholderType(sd["type"]) if isinstance(sd.get("type"), str) else sd.get("type")
-            sh_list.append(Stakeholder(**sd))
-        grants = store.get_grants(company_id)
-        total_shares = sum(g["quantity"] for g in grants if g["status"] == "active")
+        records = load_company(store, args.company_id)
         store.close()
-
-        from .dilution import Shareholder as DilShareholder
-        dil_shareholders = [DilShareholder(name=s["name"], shares=0, type=s["type"]) for s in stakeholders]
-        # Add existing shares from grants
-        for g in grants:
-            if g["status"] == "active":
-                for sh in dil_shareholders:
-                    if sh.name == next((s["name"] for s in stakeholders if s["id"] == g["stakeholder_id"]), ""):
-                        sh.shares += g["quantity"]
-
+        dil_shareholders, total_shares = scenario_holders(records)
         scenario = DilutionScenario(
             name=args.name,
             pre_money_valuation=args.pre_money,
@@ -242,29 +257,23 @@ def main(argv=None):
         print(f"  Post-money: ${result.post_money_valuation:,.0f}")
         print(f"  Price per share: ${result.price_per_share:.4f}")
         print(f"  New shares issued: {result.new_shares_issued:,}")
+        print(f"  New option pool shares: {result.new_option_pool_shares:,}")
         print()
         print(f"  {'Stakeholder':<25} {'Before':>8} {'After':>8} {'Change':>8}")
         print(f"  {'-'*25} {'-'*8} {'-'*8} {'-'*8}")
-        for name in result.ownership_before:
-            before = result.ownership_before[name]
-            after = result.ownership_after.get(name, 0)
-            change = result.dilution_impact.get(name, 0)
+        for name in dict.fromkeys([*result.ownership_before, *result.ownership_after]):
+            before = result.ownership_before.get(name, 0.0)
+            after = result.ownership_after.get(name, 0.0)
+            change = round(after - before, 2)
             print(f"  {name:<25} {before:>7.2f}% {after:>7.2f}% {change:>+7.2f}%")
 
     elif args.cmd == "waterfall":
+        from .records import load_company, waterfall_holders
         store = CapTableStore()
-        company_id = args.company_id
-        stakeholders = store.get_stakeholders(company_id)
-        grants = store.get_grants(company_id)
+        records = load_company(store, args.company_id)
         store.close()
-
-        from .dilution import Shareholder as DilShareholder
-        sh_list = []
-        for s in stakeholders:
-            shares = sum(g["quantity"] for g in grants if g["stakeholder_id"] == s["id"] and g["status"] == "active")
-            sh_list.append(DilShareholder(name=s["name"], shares=shares, type=s["type"]))
-
-        result = waterfall_analysis(args.exit_price, sh_list, [])
+        sh_list = waterfall_holders(records)
+        result = waterfall_analysis(args.exit_price, sh_list)
         print(f"\nExit Waterfall (exit price: ${result['total_proceeds']:,.0f}):")
         print(f"  Total shares: {result['total_shares']:,}")
         print()

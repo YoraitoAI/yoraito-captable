@@ -49,7 +49,7 @@ class CapTableStore:
                 par_value DOUBLE DEFAULT 0.0001, liquidation_pref DOUBLE DEFAULT 1.0,
                 conversion_ratio DOUBLE DEFAULT 1.0, dividend_rate DOUBLE DEFAULT 0.0,
                 voting_rights BOOLEAN DEFAULT true, anti_dilution VARCHAR DEFAULT 'none',
-                created_at TIMESTAMP
+                created_at TIMESTAMP, issue_price DOUBLE DEFAULT 0.0
             )
         """)
         self.conn.execute("""
@@ -88,9 +88,12 @@ class CapTableStore:
                 interest_rate DOUBLE NOT NULL, maturity_date VARCHAR NOT NULL,
                 conversion_cap DOUBLE, conversion_discount DOUBLE,
                 status VARCHAR DEFAULT 'outstanding', source_document VARCHAR DEFAULT '',
-                created_at TIMESTAMP
+                created_at TIMESTAMP, issue_date VARCHAR DEFAULT ''
             )
         """)
+        # Databases created before these columns existed.
+        self.conn.execute("ALTER TABLE share_classes ADD COLUMN IF NOT EXISTS issue_price DOUBLE DEFAULT 0.0")
+        self.conn.execute("ALTER TABLE convertible_notes ADD COLUMN IF NOT EXISTS issue_date VARCHAR DEFAULT ''")
         self.conn.execute("""
             CREATE TABLE IF NOT EXISTS valuations (
                 id VARCHAR PRIMARY KEY, company_id VARCHAR NOT NULL,
@@ -125,13 +128,13 @@ class CapTableStore:
 
     def save_share_class(self, sc: ShareClass):
         self.conn.execute("""
-            INSERT INTO share_classes (id, company_id, name, type, par_value, liquidation_pref, conversion_ratio, dividend_rate, voting_rights, anti_dilution, created_at)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT (id) DO UPDATE SET
-                company_id=?, name=?, type=?, par_value=?, liquidation_pref=?, conversion_ratio=?, dividend_rate=?, voting_rights=?, anti_dilution=?
+            INSERT INTO share_classes (id, company_id, name, type, par_value, liquidation_pref, conversion_ratio, dividend_rate, voting_rights, anti_dilution, created_at, issue_price)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT (id) DO UPDATE SET
+                company_id=?, name=?, type=?, par_value=?, liquidation_pref=?, conversion_ratio=?, dividend_rate=?, voting_rights=?, anti_dilution=?, issue_price=?
         """, [sc.id, sc.company_id, sc.name, sc.type.value, sc.par_value, sc.liquidation_pref,
-              sc.conversion_ratio, sc.dividend_rate, sc.voting_rights, sc.anti_dilution, sc.created_at or None,
+              sc.conversion_ratio, sc.dividend_rate, sc.voting_rights, sc.anti_dilution, sc.created_at or None, sc.issue_price,
               sc.company_id, sc.name, sc.type.value, sc.par_value, sc.liquidation_pref,
-              sc.conversion_ratio, sc.dividend_rate, sc.voting_rights, sc.anti_dilution])
+              sc.conversion_ratio, sc.dividend_rate, sc.voting_rights, sc.anti_dilution, sc.issue_price])
 
     def save_grant(self, g: EquityGrant):
         self.conn.execute("""
@@ -174,13 +177,13 @@ class CapTableStore:
 
     def save_note(self, n: ConvertibleNote):
         self.conn.execute("""
-            INSERT INTO convertible_notes (id, company_id, investor_id, principal, interest_rate, maturity_date, conversion_cap, conversion_discount, status, source_document, created_at)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT (id) DO UPDATE SET
-                company_id=?, investor_id=?, principal=?, interest_rate=?, maturity_date=?, conversion_cap=?, conversion_discount=?, status=?, source_document=?
+            INSERT INTO convertible_notes (id, company_id, investor_id, principal, interest_rate, maturity_date, conversion_cap, conversion_discount, status, source_document, created_at, issue_date)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT (id) DO UPDATE SET
+                company_id=?, investor_id=?, principal=?, interest_rate=?, maturity_date=?, conversion_cap=?, conversion_discount=?, status=?, source_document=?, issue_date=?
         """, [n.id, n.company_id, n.investor_id, n.principal, n.interest_rate, n.maturity_date, n.conversion_cap,
-              n.conversion_discount, n.status.value, n.source_document, n.created_at or None,
+              n.conversion_discount, n.status.value, n.source_document, n.created_at or None, n.issue_date,
               n.company_id, n.investor_id, n.principal, n.interest_rate, n.maturity_date, n.conversion_cap,
-              n.conversion_discount, n.status.value, n.source_document])
+              n.conversion_discount, n.status.value, n.source_document, n.issue_date])
 
     def get_vesting_schedules(self, ids=None):
         if ids is None:

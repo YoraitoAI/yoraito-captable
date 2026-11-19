@@ -46,9 +46,9 @@ def test_options_fully_diluted():
         EquityGrant(id="g1", company_id="c1", stakeholder_id="s1", share_class_id="sc1", grant_type=GrantType.RSA, quantity=9000, grant_date="2026-01-01", vesting_start="2026-01-01", status="active"),
         EquityGrant(id="g2", company_id="c1", stakeholder_id="s2", share_class_id="sc1", grant_type=GrantType.ISO, quantity=1000, grant_date="2026-01-01", vesting_start="2026-01-01", status="active"),
     ]
-    # Fully diluted: options counted
+    # Fully diluted: options counted. Issued shares never include unexercised options.
     result_fd = calculate_ownership("c1", stakeholders, share_classes, grants, {}, [], [], [], "2026-06-01", True)
-    assert result_fd["total_issued"] == 10000
-    # Not fully diluted: options not counted
+    assert (result_fd["total_issued"], result_fd["total_fully_diluted"], result_fd["total"]) == (9000, 10000, 10000)
+    # Not fully diluted: percentages of issued shares; options not counted
     result_nd = calculate_ownership("c1", stakeholders, share_classes, grants, {}, [], [], [], "2026-06-01", False)
-    assert result_nd["total_issued"] == 9000
+    assert (result_nd["total_issued"], result_nd["total"]) == (9000, 9000)

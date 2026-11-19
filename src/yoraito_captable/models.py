@@ -94,6 +94,7 @@ class ShareClass:
     type: ShareClassType = ShareClassType.COMMON
     par_value: float = 0.0001
     liquidation_pref: float = 1.0  # multiple (1x, 2x, etc.)
+    issue_price: float = 0.0       # original issue price per share; preference = shares x issue_price x liquidation_pref
     conversion_ratio: float = 1.0
     dividend_rate: float = 0.0
     voting_rights: bool = True
@@ -153,7 +154,8 @@ class ConvertibleNote:
     company_id: str
     investor_id: str
     principal: float = 0.0
-    interest_rate: float = 0.0
+    interest_rate: float = 0.0     # simple annual interest, 0.08 for 8%
+    issue_date: str = ""           # interest accrues from this date (YYYY-MM-DD)
     maturity_date: str = ""
     conversion_cap: float | None = None
     conversion_discount: float | None = None
