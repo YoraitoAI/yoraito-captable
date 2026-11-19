@@ -53,16 +53,29 @@ def captable_add_share_class(company_id: str, name: str, type: str = "common", p
 
 @mcp.tool()
 def captable_issue_grant(company_id: str, stakeholder_id: str, share_class_id: str, quantity: int,
-                         grant_type: str = "iso", grant_date: str = "", exercise_price: float = 0.0) -> str:
-    """Issue an equity grant with vesting schedule."""
+                         grant_type: str = "iso", grant_date: str = "", exercise_price: float = 0.0,
+                         vesting: str = "4y1c", cliff_months: int = 12, vesting_months: int = 48,
+                         vesting_start: str = "") -> str:
+    """Issue an equity grant. vesting: "4y1c" (monthly over vesting_months after a cliff_months cliff),
+    "4y" (monthly over vesting_months, no cliff), or "immediate"/"none" (fully vested when issued)."""
+    from datetime import date as _date
+    from yoraito_captable.records import vesting_preset
+    schedule = vesting_preset(vesting, cliff_months, vesting_months)
+    issued = grant_date or _date.today().isoformat()
     store = CapTableStore()
-    grant = EquityGrant(id=str(uuid.uuid4())[:8], company_id=company_id, stakeholder_id=stakeholder_id,
-                        share_class_id=share_class_id, grant_type=GrantType(grant_type),
-                        quantity=quantity, grant_date=grant_date or __import__("datetime").date.today().isoformat(),
-                        exercise_price=exercise_price, vesting_start=grant_date or __import__("datetime").date.today().isoformat())
-    store.save_grant(grant)
-    store.close()
-    return json.dumps({"id": grant.id, "quantity": grant.quantity, "type": grant.grant_type.value}, indent=2)
+    try:
+        if schedule is not None:
+            store.save_vesting_schedule(schedule)
+        grant = EquityGrant(id=str(uuid.uuid4())[:8], company_id=company_id, stakeholder_id=stakeholder_id,
+                            share_class_id=share_class_id, grant_type=GrantType(grant_type),
+                            quantity=quantity, grant_date=issued, exercise_price=exercise_price,
+                            vesting_schedule_id=schedule.id if schedule else None,
+                            vesting_start=vesting_start or issued)
+        store.save_grant(grant)
+    finally:
+        store.close()
+    return json.dumps({"id": grant.id, "quantity": grant.quantity, "type": grant.grant_type.value,
+                       "vesting_schedule_id": grant.vesting_schedule_id}, indent=2)
 
 
 @mcp.tool()
@@ -93,30 +106,15 @@ def captable_track_valuation(company_id: str, fmv_per_share: float, date: str = 
 @mcp.tool()
 def captable_ownership(company_id: str, as_of_date: str = "", fully_diluted: bool = True) -> str:
     """Get ownership summary for a company."""
+    from yoraito_captable.records import load_company
     store = CapTableStore()
-    stakeholders = store.get_stakeholders(company_id)
-    share_classes = store.get_share_classes(company_id)
-    grants = store.get_grants(company_id)
-    safes = store.get_safes(company_id)
-    valuations = store.get_valuations(company_id)
-    vesting_rows = store.conn.execute("SELECT * FROM vesting_schedules").fetchall()
-    vs_cols = [d[0] for d in store.conn.description]
-    vesting_schedules = {}
-    for r in vesting_rows:
-        vd = dict(zip(vs_cols, r))
-        from yoraito_captable.models import VestingSchedule, VestingType
-        vesting_schedules[vd["id"]] = VestingSchedule(id=vd["id"], type=VestingType(vd["type"]),
-                                                      cliff_months=vd["cliff_months"], vesting_months=vd["vesting_months"])
-    store.close()
-
-    from yoraito_captable.models import Stakeholder, ShareClass, EquityGrant, SAFE, Valuation
-    sh_list = [Stakeholder(**{k: v for k, v in s.items() if k in Stakeholder.__dataclass_fields__}) for s in stakeholders]
-    sc_list = [ShareClass(**{k: v for k, v in s.items() if k in ShareClass.__dataclass_fields__}) for s in share_classes]
-    g_list = [EquityGrant(**{k: v for k, v in g.items() if k in EquityGrant.__dataclass_fields__}) for g in grants]
-    safe_list = [SAFE(**{k: v for k, v in s.items() if k in SAFE.__dataclass_fields__}) for s in safes]
-    val_list = [Valuation(**{k: v for k, v in v.items() if k in Valuation.__dataclass_fields__}) for v in valuations]
-
-    result = calculate_ownership(company_id, sh_list, sc_list, g_list, vesting_schedules, safe_list, [], val_list, as_of_date, fully_diluted)
+    try:
+        records = load_company(store, company_id)
+    finally:
+        store.close()
+    result = calculate_ownership(company_id, records.stakeholders, records.share_classes, records.grants,
+                                 records.vesting_schedules, records.safes, records.notes, records.valuations,
+                                 as_of_date, fully_diluted)
     return json.dumps(result, indent=2)
 
 

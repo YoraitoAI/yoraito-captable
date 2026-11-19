@@ -54,30 +54,15 @@ def create_company(name: str = Form(...), incorporation_date: str = Form(""), ju
 
 @app.get("/api/ownership/{company_id}")
 def get_ownership(company_id: str, as_of_date: str = "", fully_diluted: bool = True):
+    from yoraito_captable.records import load_company
     store = CapTableStore()
-    stakeholders = store.get_stakeholders(company_id)
-    share_classes = store.get_share_classes(company_id)
-    grants = store.get_grants(company_id)
-    safes = store.get_safes(company_id)
-    valuations = store.get_valuations(company_id)
-    vesting_rows = store.conn.execute("SELECT * FROM vesting_schedules").fetchall()
-    vs_cols = [d[0] for d in store.conn.description]
-    vesting_schedules = {}
-    for r in vesting_rows:
-        vd = dict(zip(vs_cols, r))
-        from yoraito_captable.models import VestingSchedule, VestingType
-        vesting_schedules[vd["id"]] = VestingSchedule(id=vd["id"], type=VestingType(vd["type"]),
-                                                      cliff_months=vd["cliff_months"], vesting_months=vd["vesting_months"])
-    store.close()
-
-    from yoraito_captable.models import Stakeholder, ShareClass, EquityGrant, SAFE, Valuation
-    sh_list = [Stakeholder(**{k: v for k, v in s.items() if k in Stakeholder.__dataclass_fields__}) for s in stakeholders]
-    sc_list = [ShareClass(**{k: v for k, v in s.items() if k in ShareClass.__dataclass_fields__}) for s in share_classes]
-    g_list = [EquityGrant(**{k: v for k, v in g.items() if k in EquityGrant.__dataclass_fields__}) for g in grants]
-    safe_list = [SAFE(**{k: v for k, v in s.items() if k in SAFE.__dataclass_fields__}) for s in safes]
-    val_list = [Valuation(**{k: v for k, v in v.items() if k in Valuation.__dataclass_fields__}) for v in valuations]
-
-    result = calculate_ownership(company_id, sh_list, sc_list, g_list, vesting_schedules, safe_list, [], val_list, as_of_date, fully_diluted)
+    try:
+        records = load_company(store, company_id)
+    finally:
+        store.close()
+    result = calculate_ownership(company_id, records.stakeholders, records.share_classes, records.grants,
+                                 records.vesting_schedules, records.safes, records.notes, records.valuations,
+                                 as_of_date, fully_diluted)
     return JSONResponse(content=json.loads(json.dumps(result, default=str)))
 
 

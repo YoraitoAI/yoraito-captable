@@ -18,13 +18,14 @@ def calculate_vested(grant: EquityGrant, schedule: VestingSchedule | None, as_of
     if total == 0:
         return VestedShares(grant_id=grant.id, as_of_date=as_of_date)
 
+    if schedule is None:
+        # No schedule means no vesting conditions: the grant is fully vested when issued.
+        return VestedShares(grant_id=grant.id, as_of_date=as_of_date, vested=total)
+
     if as_of < vesting_start:
         return VestedShares(grant_id=grant.id, as_of_date=as_of_date, unvested=total, remaining=total)
 
     months_elapsed = _months_between(vesting_start, as_of)
-
-    if schedule is None:
-        return VestedShares(grant_id=grant.id, as_of_date=as_of_date, unvested=total, remaining=total)
 
     if schedule.type == VestingType.LINEAR:
         # Linear vesting over vesting_months

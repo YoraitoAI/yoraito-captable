@@ -41,8 +41,8 @@ def test_no_vesting_schedule():
     grant = EquityGrant(id="g1", company_id="c1", stakeholder_id="s1", share_class_id="sc1",
                         quantity=1000, grant_date="2026-01-01", vesting_start="2026-01-01")
     result = calculate_vested(grant, None, "2026-06-01")
-    assert result.vested == 0  # None schedule = 0 vested
-    assert result.unvested == 1000
+    # No schedule means no vesting conditions (CLI/MCP "immediate" or "none"): fully vested.
+    assert result.vested == 1000 and result.unvested == 0
 
 
 def test_zero_quantity():
