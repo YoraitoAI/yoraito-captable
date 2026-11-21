@@ -181,9 +181,37 @@ def calculate_ownership(
     issuances = issuances or []
     as_of = parse_date(as_of_date) if as_of_date else date.today()
     ratios = {c.id: c.conversion_ratio for c in share_classes if c.type == ShareClassType.PREFERRED and c.conversion_ratio not in (None, 1, 1.0)}
-    holders = {s.id: {"issued": 0, "options": 0, "units": 0, "convertible": 0, "vested": 0, "conversion": 0} for s in stakeholders}
+    holders = {s.id: {"issued": 0, "options": 0, "units": 0, "convertible": 0, "vested": 0, "conversion": 0, "holdings": {}}
+               for s in stakeholders}
     grants = [g for g in grants if _on_or_before(g.grant_date, as_of)]
     moves, holdings = positions(grants, issuances, transactions or [], as_of)
+    class_by_id = {c.id: c for c in share_classes}
+    plan_by_id = {p.id: p for p in (plans or [])}
+    buckets: dict[tuple[str, str], dict] = {}
+
+    def bucket(kind: str, key: str, name: str, type_: str = "") -> dict:
+        return buckets.setdefault((kind, key), {"kind": kind, "id": key, "name": name, "type": type_, "authorized": 0,
+                                                 "outstanding": 0, "fully_diluted": 0, "raised": 0.0})
+
+    def stock(holder: dict, share_class_id: str, quantity: int, conversion: int = 0) -> None:
+        cls = class_by_id.get(share_class_id)
+        entry = bucket("stock", share_class_id, cls.name if cls else "Class not recorded", cls.type.value if cls else "")
+        entry["authorized"] = cls.authorized_shares if cls else 0
+        entry["outstanding"] += quantity
+        entry["fully_diluted"] += quantity + conversion
+        label = cls.name if cls else "Shares"
+        holder["holdings"][label] = holder["holdings"].get(label, 0) + quantity
+
+    def awards(holder: dict, plan_id: str | None, quantity: int, label: str) -> None:
+        plan = plan_by_id.get(plan_id or "")
+        entry = bucket("awards", plan.id if plan else "", f"Options and awards: {plan.name}" if plan else "Options and awards outside a plan")
+        entry["fully_diluted"] += quantity
+        if quantity:
+            holder["holdings"][label] = holder["holdings"].get(label, 0) + quantity
+
+    def exercise_class(grant: EquityGrant) -> str:
+        plan = plan_by_id.get(grant.plan_id or "")
+        return plan.share_class_id if plan and plan.share_class_id else grant.share_class_id
 
     for grant in grants:
         holder = holders.get(grant.stakeholder_id)
@@ -194,6 +222,7 @@ def calculate_ownership(
         if grant.status == GrantStatus.EXERCISED:
             holder["issued"] += grant.quantity  # exercised options are outstanding shares
             holder["vested"] += grant.quantity
+            stock(holder, exercise_class(grant), grant.quantity)
             continue
         move = moves[grant.id]
         kept = grant.quantity - move["cancelled"] - move["repurchased"]  # vesting stops at what was cancelled
@@ -202,17 +231,24 @@ def calculate_ownership(
         if grant.grant_type == GrantType.RSA:
             holder["issued"] += kept
             holder["vested"] += vested
-            if grant.share_class_id in ratios:
-                # Fully diluted counts preferred as the common it converts into.
-                holder["conversion"] += round(kept * ratios[grant.share_class_id]) - kept
+            conversion = round(kept * ratios[grant.share_class_id]) - kept if grant.share_class_id in ratios else 0
+            # Fully diluted counts preferred as the common it converts into.
+            holder["conversion"] += conversion
+            stock(holder, grant.share_class_id, kept, conversion)
         elif grant.grant_type in OPTIONS:
             holder["options"] += kept - move["exercised"]
             holder["issued"] += move["exercised"]  # exercised options are outstanding shares
             holder["vested"] += vested
+            awards(holder, grant.plan_id, kept - move["exercised"], "SAR" if grant.grant_type == GrantType.SAR else "Options")
+            if move["exercised"]:
+                stock(holder, exercise_class(grant), move["exercised"])
         elif grant.grant_type in UNITS:
             holder["issued"] += vested          # settled when they vest
             holder["units"] += kept - vested
             holder["vested"] += vested
+            awards(holder, grant.plan_id, kept - vested, "RSUs")
+            if vested:
+                stock(holder, grant.share_class_id, vested)
 
     issuance_by_id = {i.id: i for i in issuances}
     for issuance_id, held in holdings.items():
@@ -223,8 +259,14 @@ def calculate_ownership(
                 continue
             holder["issued"] += quantity
             holder["vested"] += quantity  # stock issued outright is not subject to vesting
-            if share_class_id in ratios:
-                holder["conversion"] += round(quantity * ratios[share_class_id]) - quantity
+            conversion = round(quantity * ratios[share_class_id]) - quantity if share_class_id in ratios else 0
+            holder["conversion"] += conversion
+            stock(holder, share_class_id, quantity, conversion)
+    for issuance in issuances:
+        if issuance.id in holdings and issuance.stakeholder_id in holders:
+            cls = class_by_id.get(issuance.share_class_id)
+            bucket("stock", issuance.share_class_id, cls.name if cls else "Class not recorded",
+                   cls.type.value if cls else "")["raised"] += issuance.quantity * issuance.price_per_share
 
     pools = pool_usage(plans or [], grants, moves, as_of)
     unallocated = sum(max(pool["available"], 0) for pool in pools) if include_unallocated_pool else 0
@@ -233,6 +275,16 @@ def calculate_ownership(
     for entry in convertibles:
         if entry["investor_id"] in holders:
             holders[entry["investor_id"]]["convertible"] += entry["shares"]
+            converted = bucket("convertibles", "", "SAFEs and notes (as converted)")
+            converted["fully_diluted"] += entry["shares"]
+            converted["raised"] += next((s.amount for s in safes or [] if s.id == entry["id"]), None) or \
+                next((n.principal for n in notes or [] if n.id == entry["id"]), 0.0)
+            label = entry["kind"].upper() if entry["kind"] == "safe" else "Note"
+            held = holders[entry["investor_id"]]["holdings"]
+            held[label] = held.get(label, 0) + entry["shares"]
+    for pool in pools:
+        if include_unallocated_pool and pool["available"] > 0:
+            bucket("pool", pool["plan_id"], f"Available in {pool['name']}")["fully_diluted"] += pool["available"]
 
     def shares(h: dict) -> int:
         return h["issued"] + (h["conversion"] + h["options"] + h["units"] + h["convertible"] if fully_diluted else 0)
@@ -251,6 +303,7 @@ def calculate_ownership(
             "shares": held, "vested": h["vested"],
             "percentage": round(held / total * 100, 2) if total else 0.0,
             "vested_percentage": round(h["vested"] / total * 100, 2) if total else 0.0,
+            "holdings": h["holdings"],
         })
     if include_unallocated_pool and fully_diluted:
         for pool in pools:
@@ -273,7 +326,22 @@ def calculate_ownership(
         "convertibles": convertibles,
         "pools": pools,
         "include_unallocated_pool": include_unallocated_pool,
+        "classes": _class_rows(buckets, total_issued, total_fully_diluted),
     }
+
+
+def _class_rows(buckets: dict, total_issued: int, total_fully_diluted: int) -> list[dict]:
+    """The cap table by class: stock classes (outstanding and as converted), options and awards per plan, the
+    available pool when counted, and SAFEs and notes as converted. Fully diluted sums to the total."""
+    order = {"stock": 0, "awards": 1, "pool": 2, "convertibles": 3}
+    rows = []
+    for entry in sorted(buckets.values(), key=lambda e: (order[e["kind"]], -e["fully_diluted"])):
+        if not entry["fully_diluted"] and not entry["outstanding"]:
+            continue
+        rows.append({**entry, "raised": round(entry["raised"], 2),
+                     "outstanding_percentage": round(entry["outstanding"] / total_issued * 100, 2) if total_issued else 0.0,
+                     "fully_diluted_percentage": round(entry["fully_diluted"] / total_fully_diluted * 100, 2) if total_fully_diluted else 0.0})
+    return rows
 
 
 def exit_holders(stakeholders: list[Stakeholder], share_classes: list[ShareClass], grants: list[EquityGrant],

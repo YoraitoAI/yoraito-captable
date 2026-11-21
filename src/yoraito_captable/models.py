@@ -108,6 +108,7 @@ class ShareClass:
     voting_rights: bool = True
     anti_dilution: str = "none"  # none, full_ratchet, weighted_average
     created_at: str = ""
+    authorized_shares: int = 0     # shares the charter authorizes for the class; 0 when not recorded
 
 
 @dataclass

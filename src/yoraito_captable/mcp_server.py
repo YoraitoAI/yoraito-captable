@@ -49,12 +49,13 @@ def captable_add_stakeholder(company_id: str, name: str, type: str = "employee",
 
 @mcp.tool(annotations=WRITE)
 def captable_add_share_class(company_id: str, name: str, type: str = "common", par_value: float = 0.0001,
-                             issue_price: float = 0.0, liquidation_pref: float = 1.0, conversion_ratio: float = 1.0) -> str:
+                             issue_price: float = 0.0, liquidation_pref: float = 1.0, conversion_ratio: float = 1.0,
+                             authorized_shares: int = 0) -> str:
     """Add a share class (common, preferred, option, warrant, rsu, rsa). For preferred stock give the original
     issue_price per share, the liquidation_pref multiple and the conversion_ratio (common per preferred share); the exit
     waterfall pays shares x issue_price x multiple."""
     sc = _write(lambda service, store: service.add_share_class(store, company_id, name, type, par_value, issue_price,
-                                                                 liquidation_pref, conversion_ratio))
+                                                                 liquidation_pref, conversion_ratio, authorized_shares))
     return json.dumps({"id": sc.id, "name": sc.name, "type": sc.type.value}, indent=2)
 
 

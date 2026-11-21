@@ -104,6 +104,164 @@ def list_changes(company_id: str, limit: int = 200):
     return JSONResponse(content=json.loads(json.dumps(rows, default=str)))
 
 
+# ---- the web app's pages ------------------------------------------------------------------------------------------
+# Every write goes through service.py, so the web app refuses what the CLI and MCP refuse, with the same reason.
+
+def _as_of(value: str):
+    from datetime import date
+    from yoraito_captable.vesting import parse_date
+    try:
+        return parse_date(value) if value else date.today()
+    except ValueError:
+        raise HTTPException(status_code=400, detail=f"as-of date {value!r} is not a date; write dates as YYYY-MM-DD") from None
+
+
+def _company_records(company_id: str):
+    from yoraito_captable import service
+    from yoraito_captable.records import load_company
+    store = CapTableStore(source="web")
+    try:
+        company = service.get_company(store, company_id)
+        return company, load_company(store, company_id)
+    except service.CapTableError as error:
+        raise HTTPException(status_code=404, detail=str(error)) from None
+    finally:
+        store.close()
+
+
+def _json(content):
+    return JSONResponse(content=json.loads(json.dumps(content, default=str)))
+
+
+@app.get("/api/companies/{company_id}/dashboard")
+def company_dashboard(company_id: str, as_of_date: str = ""):
+    """Tasks (what needs doing) and the snapshot (latest 409A, fully diluted, plan use, stakeholders)."""
+    from yoraito_captable.views import dashboard
+    company, records = _company_records(company_id)
+    return _json({"company": {"id": company.id, "name": company.name}, **dashboard(records, company_id, _as_of(as_of_date))})
+
+
+@app.get("/api/companies/{company_id}/captable")
+def company_captable(company_id: str, as_of_date: str = "", include_unallocated_pool: bool = False):
+    """The cap table on a date, by class (``classes``) and by stakeholder (``stakeholders``)."""
+    from yoraito_captable.records import ownership_of
+    _, records = _company_records(company_id)
+    return _json(ownership_of(records, company_id, _as_of(as_of_date).isoformat(), True, None, include_unallocated_pool))
+
+
+@app.get("/api/companies/{company_id}/captable.xlsx")
+def company_captable_xlsx(company_id: str, as_of_date: str = "", include_unallocated_pool: bool = False):
+    """The cap table on a date as an Excel file: a sheet by class and one by stakeholder, with formulas."""
+    from fastapi.responses import Response
+    from yoraito_captable.views import captable_xlsx
+    company, records = _company_records(company_id)
+    as_of = _as_of(as_of_date)
+    data = captable_xlsx(records, company_id, company.name, as_of, include_unallocated_pool)
+    safe = "".join(ch if ch.isalnum() or ch in "-_" else "-" for ch in company.name).strip("-") or "company"
+    return Response(content=data, media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                    headers={"Content-Disposition": f'attachment; filename="{safe}-cap-table-{as_of.isoformat()}.xlsx"'})
+
+
+@app.get("/api/companies/{company_id}/health")
+def company_health(company_id: str, as_of_date: str = ""):
+    """The code's checks: required fixes, recommended fixes and notes."""
+    from yoraito_captable.views import findings
+    _, records = _company_records(company_id)
+    return _json(findings(records, _as_of(as_of_date)))
+
+
+@app.get("/api/companies/{company_id}/stakeholders/{stakeholder_id}")
+def company_stakeholder(company_id: str, stakeholder_id: str, as_of_date: str = ""):
+    """One stakeholder: holdings, grants with vesting and cost to exercise, issued stock, transactions."""
+    from yoraito_captable.views import stakeholder_detail
+    _, records = _company_records(company_id)
+    detail = stakeholder_detail(records, company_id, stakeholder_id, _as_of(as_of_date))
+    if detail is None:
+        raise HTTPException(status_code=404, detail=f"no stakeholder {stakeholder_id!r} in company {company_id!r}")
+    return _json(detail)
+
+
+@app.get("/api/companies/{company_id}/records/{what}")
+def company_records(company_id: str, what: str):
+    """Rows of one kind: stakeholders, share-classes, grants, safes, notes, valuations, plans, rounds, issuances or
+    transactions."""
+    from yoraito_captable import service
+    store = CapTableStore(source="web")
+    try:
+        return _json(service.listing(store, what, company_id))
+    except service.CapTableError as error:
+        raise HTTPException(status_code=400, detail=str(error)) from None
+    finally:
+        store.close()
+
+
+_WRITES = {
+    "stakeholders": "add_stakeholder", "share-classes": "add_share_class", "grants": "issue_grant", "safes": "add_safe",
+    "notes": "add_note", "valuations": "add_valuation", "plans": "add_plan", "rounds": "add_round", "issuances": "issue_shares",
+}
+_TRANSACTIONS = {"exercise": "exercise", "cancel": "cancel", "expire": "cancel", "repurchase": "repurchase", "transfer": "transfer"}
+
+
+def _call(function, values: dict, **fixed):
+    """Call a service write with the JSON fields it takes; unknown fields are refused, so a typo is not ignored."""
+    import inspect
+    from yoraito_captable import service
+    params = inspect.signature(function).parameters
+    unknown = sorted(set(values) - set(params) - set(fixed))
+    if unknown:
+        raise HTTPException(status_code=400, detail=f"unknown field(s): {', '.join(unknown)}")
+    missing = [name for name, p in params.items() if p.default is inspect.Parameter.empty and name != "store"
+               and name not in values and name not in fixed]
+    if missing:
+        raise HTTPException(status_code=400, detail=f"missing field(s): {', '.join(missing)}")
+    store = CapTableStore(source="web")
+    try:
+        return function(store, **{**values, **fixed})
+    except service.CapTableError as error:
+        raise HTTPException(status_code=400, detail=str(error)) from None
+    except (TypeError, ValueError) as error:
+        raise HTTPException(status_code=400, detail=str(error)) from None
+    finally:
+        store.close()
+
+
+@app.post("/api/companies/{company_id}/records/{what}")
+def company_add_record(company_id: str, what: str, body: dict):
+    """Add a stakeholder, share class, grant, SAFE, note, valuation, plan, round or stock issuance (JSON fields are
+    the service function's arguments)."""
+    from dataclasses import asdict
+    from yoraito_captable import service
+    if what not in _WRITES:
+        raise HTTPException(status_code=404, detail=f"cannot add {what!r}; choose one of {', '.join(_WRITES)}")
+    record = _call(getattr(service, _WRITES[what]), body, company_id=company_id)
+    return _json(asdict(record))
+
+
+@app.post("/api/companies/{company_id}/transactions")
+def company_transaction(company_id: str, body: dict):
+    """Record an exercise, cancel, expire, repurchase or transfer: ``kind`` plus the service function's arguments."""
+    from dataclasses import asdict
+    from yoraito_captable import service
+    values = dict(body)
+    kind = str(values.pop("kind", "")).lower()
+    if kind not in _TRANSACTIONS:
+        raise HTTPException(status_code=400, detail="kind must be exercise, cancel, expire, repurchase or transfer")
+    security = values.get("grant_id") or values.get("security_id") or values.get("issuance_id") or ""
+    if security:
+        store = CapTableStore(source="web")
+        try:
+            owner = service._security(store, security)[1].company_id
+        except service.CapTableError as error:
+            raise HTTPException(status_code=400, detail=str(error)) from None
+        finally:
+            store.close()
+        if owner != company_id:
+            raise HTTPException(status_code=400, detail=f"{security!r} is not in company {company_id!r}")
+    fixed = {"expire": True} if kind == "expire" else {}
+    transaction = _call(getattr(service, _TRANSACTIONS[kind]), values, **fixed)
+    return _json(asdict(transaction))
+
+
 @app.get("/api/health")
 def health():
     return {"status": "ok", "port": int(os.environ.get("YORAITO_PORT", DEFAULT_PORT))}
