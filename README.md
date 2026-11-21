@@ -66,6 +66,11 @@ yoraito-captable-mcp
 - **BYOAI** — OpenAI, Anthropic, Ollama, any OpenAI-compatible endpoint
 - **Local data** — the cap table stays on your machine. The optional AI notes send it to the model you configure, with stakeholder names and emails replaced by labels; with Ollama nothing leaves the machine
 
+## Share class terms
+
+- **Conversion ratio** is applied: fully diluted counts preferred stock as the common it converts into (shares x ratio), and so does the exit waterfall when preferred converts.
+- **Anti-dilution and dividend rate** are stored with the class but not applied yet: no ratchet or weighted-average adjustment, and no accrued dividends in the waterfall.
+
 ## AI Integration
 
 Works with any OpenAI-compatible endpoint (Ollama, OpenAI, Anthropic, etc.):
@@ -82,6 +87,7 @@ export YORAITO_AI_BASE_URL=http://localhost:11434/v1
 - **No names or emails reach the model.** Stakeholders are sent as "Stakeholder 1 (employee)" and the names are put back locally. A cap table too large for one request is refused, not cut short.
 - **Failures are said.** With no model configured, or a model error, the code's findings are still returned with `ai_error` explaining why there are no notes.
 - **Writes are marked.** MCP tools that change the cap table carry write annotations, so AI clients ask the user before calling them. The CLI and web app act on the user's own commands.
+- **Writes are logged.** Every write is kept in a change log with what was written, when, and whether it came from the CLI, the web app or MCP (`yoraito-captable changes <company_id>`, `GET /api/changes/<company_id>`, MCP `captable_changes`).
 
 ## Open-Source Dependencies
 

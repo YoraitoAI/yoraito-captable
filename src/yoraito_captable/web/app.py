@@ -34,7 +34,7 @@ def index():
 
 @app.get("/api/companies")
 def list_companies():
-    store = CapTableStore()
+    store = CapTableStore(source="web")
     companies = store.get_companies()
     store.close()
     return JSONResponse(content=json.loads(json.dumps(companies, default=str)))
@@ -44,7 +44,7 @@ def list_companies():
 def create_company(name: str = Form(...), incorporation_date: str = Form(""), jurisdiction: str = Form("US")):
     import uuid
     from datetime import datetime
-    store = CapTableStore()
+    store = CapTableStore(source="web")
     company = Company(id=str(uuid.uuid4())[:8], name=name, incorporation_date=incorporation_date,
                       jurisdiction=jurisdiction, created_at=datetime.now().isoformat())
     store.save_company(company)
@@ -55,7 +55,7 @@ def create_company(name: str = Form(...), incorporation_date: str = Form(""), ju
 @app.get("/api/ownership/{company_id}")
 def get_ownership(company_id: str, as_of_date: str = "", fully_diluted: bool = True):
     from yoraito_captable.records import load_company
-    store = CapTableStore()
+    store = CapTableStore(source="web")
     try:
         records = load_company(store, company_id)
     finally:
@@ -74,7 +74,7 @@ def api_suggest_grant(role: str = Form(...), level: str = Form(...), stage: str 
 
 def _records(company_id: str):
     from yoraito_captable.records import load_company
-    store = CapTableStore()
+    store = CapTableStore(source="web")
     try:
         return load_company(store, company_id)
     finally:
@@ -91,6 +91,17 @@ def api_check_compliance(company_id: str = Form(...)):
 def api_detect_anomalies(company_id: str = Form(...)):
     from yoraito_captable.ai import detect_anomalies
     return JSONResponse(content=json.loads(json.dumps(detect_anomalies(_records(company_id)), default=str)))
+
+
+@app.get("/api/changes/{company_id}")
+def list_changes(company_id: str, limit: int = 200):
+    """The change log: every write to this company, latest first."""
+    store = CapTableStore(source="web")
+    try:
+        rows = store.get_changes(company_id, limit)
+    finally:
+        store.close()
+    return JSONResponse(content=json.loads(json.dumps(rows, default=str)))
 
 
 @app.get("/api/health")

@@ -3,6 +3,11 @@
 from __future__ import annotations
 
 import json
+import os
+import uuid
+from dataclasses import asdict
+from datetime import datetime
+from enum import Enum
 from pathlib import Path
 from typing import Any
 
@@ -17,7 +22,9 @@ from .models import (
 class CapTableStore:
     """DuckDB-backed storage for cap table data."""
 
-    def __init__(self, db_path: str | None = None):
+    def __init__(self, db_path: str | None = None, source: str | None = None):
+        # Which surface wrote a change (cli, web, mcp); kept in the change log with every write.
+        self.source = source or os.environ.get("YORAITO_CAPTABLE_SOURCE") or "unknown"
         if db_path is None:
             from yoraito_core.paths import app_dir
             db_path = str(app_dir("captable") / "data.duckdb")
@@ -113,6 +120,14 @@ class CapTableStore:
                 type VARCHAR DEFAULT '409a', created_at TIMESTAMP
             )
         """)
+        # Every write, in order, with what was written and by which surface. Nothing is updated or deleted here.
+        self.conn.execute("""
+            CREATE TABLE IF NOT EXISTS changes (
+                id VARCHAR PRIMARY KEY, changed_at TIMESTAMP NOT NULL, source VARCHAR NOT NULL,
+                action VARCHAR NOT NULL, entity VARCHAR NOT NULL, entity_id VARCHAR NOT NULL,
+                company_id VARCHAR, data JSON
+            )
+        """)
         self.conn.execute("""
             CREATE TABLE IF NOT EXISTS scenarios (
                 id VARCHAR PRIMARY KEY, company_id VARCHAR NOT NULL,
@@ -121,6 +136,24 @@ class CapTableStore:
             )
         """)
 
+    def record_change(self, action: str, entity: str, entity_id: str, company_id: str | None, data: Any = None) -> None:
+        """Append one entry to the change log."""
+        def plain(value):
+            return value.value if isinstance(value, Enum) else str(value)
+        payload = json.dumps(asdict(data) if hasattr(data, "__dataclass_fields__") else data, default=plain)
+        self.conn.execute(
+            "INSERT INTO changes (id, changed_at, source, action, entity, entity_id, company_id, data) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+            [uuid.uuid4().hex, datetime.now(), self.source, action, entity, entity_id, company_id, payload])
+
+    def get_changes(self, company_id: str | None = None, limit: int = 200):
+        """The latest changes first, for one company or all."""
+        if company_id:
+            rows = self.conn.execute("SELECT * FROM changes WHERE company_id = ? ORDER BY changed_at DESC LIMIT ?", [company_id, limit]).fetchall()
+        else:
+            rows = self.conn.execute("SELECT * FROM changes ORDER BY changed_at DESC LIMIT ?", [limit]).fetchall()
+        cols = [d[0] for d in self.conn.description]
+        return [dict(zip(cols, r)) for r in rows]
+
     def save_company(self, c: Company):
         self.conn.execute("""
             INSERT INTO companies (id, name, incorporation_date, jurisdiction, created_at)
@@ -128,6 +161,7 @@ class CapTableStore:
                 name=?, incorporation_date=?, jurisdiction=?
         """, [c.id, c.name, c.incorporation_date, c.jurisdiction, c.created_at or None,
               c.name, c.incorporation_date, c.jurisdiction])
+        self.record_change("saved", "company", c.id, c.id, c)
 
     def save_stakeholder(self, s: Stakeholder):
         self.conn.execute("""
@@ -136,6 +170,7 @@ class CapTableStore:
                 company_id=?, name=?, email=?, type=?, entity_id=?
         """, [s.id, s.company_id, s.name, s.email, s.type.value, s.entity_id, s.created_at or None,
               s.company_id, s.name, s.email, s.type.value, s.entity_id])
+        self.record_change("saved", "stakeholder", s.id, s.company_id, s)
 
     def save_share_class(self, sc: ShareClass):
         self.conn.execute("""
@@ -146,6 +181,7 @@ class CapTableStore:
               sc.conversion_ratio, sc.dividend_rate, sc.voting_rights, sc.anti_dilution, sc.created_at or None, sc.issue_price,
               sc.company_id, sc.name, sc.type.value, sc.par_value, sc.liquidation_pref,
               sc.conversion_ratio, sc.dividend_rate, sc.voting_rights, sc.anti_dilution, sc.issue_price])
+        self.record_change("saved", "share_class", sc.id, sc.company_id, sc)
 
     def save_grant(self, g: EquityGrant):
         self.conn.execute("""
@@ -158,6 +194,7 @@ class CapTableStore:
               g.company_id, g.stakeholder_id, g.share_class_id, g.grant_type.value, g.quantity,
               g.grant_date, g.exercise_price, g.vesting_schedule_id, g.vesting_start, g.status.value,
               g.expiration_date, g.source_document, g.board_approval_date, g.election_83b])
+        self.record_change("saved", "grant", g.id, g.company_id, g)
 
     def save_safe(self, s: SAFE):
         self.conn.execute("""
@@ -168,6 +205,7 @@ class CapTableStore:
               s.mfn, s.status.value, s.source_document, s.created_at or None,
               s.company_id, s.investor_id, s.amount, s.cap, s.discount, s.date, s.type.value,
               s.mfn, s.status.value, s.source_document])
+        self.record_change("saved", "safe", s.id, s.company_id, s)
 
     def save_valuation(self, v: Valuation):
         self.conn.execute("""
@@ -176,6 +214,7 @@ class CapTableStore:
                 company_id=?, date=?, fmv_per_share=?, provider=?, methodology=?, type=?
         """, [v.id, v.company_id, v.date, v.fmv_per_share, v.provider, v.methodology, v.type, v.created_at or None,
               v.company_id, v.date, v.fmv_per_share, v.provider, v.methodology, v.type])
+        self.record_change("saved", "valuation", v.id, v.company_id, v)
 
     def save_vesting_schedule(self, vs: VestingSchedule):
         custom = json.dumps(vs.custom_schedule or [])
@@ -185,6 +224,7 @@ class CapTableStore:
                 type=?, cliff_months=?, vesting_months=?, milestone_description=?, custom_schedule=?
         """, [vs.id, vs.type.value, vs.cliff_months, vs.vesting_months, vs.milestone_description, custom,
               vs.type.value, vs.cliff_months, vs.vesting_months, vs.milestone_description, custom])
+        self.record_change("saved", "vesting_schedule", vs.id, None, vs)
 
     def save_note(self, n: ConvertibleNote):
         self.conn.execute("""
@@ -195,6 +235,7 @@ class CapTableStore:
               n.conversion_discount, n.status.value, n.source_document, n.created_at or None, n.issue_date,
               n.company_id, n.investor_id, n.principal, n.interest_rate, n.maturity_date, n.conversion_cap,
               n.conversion_discount, n.status.value, n.source_document, n.issue_date])
+        self.record_change("saved", "note", n.id, n.company_id, n)
 
     def get_vesting_schedules(self, ids=None):
         if ids is None:

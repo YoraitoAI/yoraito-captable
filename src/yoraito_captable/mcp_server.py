@@ -26,7 +26,7 @@ WRITE = ToolAnnotations(read_only_hint=False, destructive_hint=False, open_world
 @mcp.tool(annotations=WRITE)
 def captable_create_company(name: str, incorporation_date: str = "", jurisdiction: str = "US") -> str:
     """Create a new company in the cap table."""
-    store = CapTableStore()
+    store = CapTableStore(source="mcp")
     company = Company(id=str(uuid.uuid4())[:8], name=name, incorporation_date=incorporation_date,
                       jurisdiction=jurisdiction)
     store.save_company(company)
@@ -37,7 +37,7 @@ def captable_create_company(name: str, incorporation_date: str = "", jurisdictio
 @mcp.tool(annotations=WRITE)
 def captable_add_stakeholder(company_id: str, name: str, type: str = "employee", email: str = "") -> str:
     """Add a stakeholder (founder, investor, employee, advisor, board)."""
-    store = CapTableStore()
+    store = CapTableStore(source="mcp")
     sh = Stakeholder(id=str(uuid.uuid4())[:8], company_id=company_id, name=name,
                      type=StakeholderType(type), email=email)
     store.save_stakeholder(sh)
@@ -50,7 +50,7 @@ def captable_add_share_class(company_id: str, name: str, type: str = "common", p
                              issue_price: float = 0.0, liquidation_pref: float = 1.0) -> str:
     """Add a share class (common, preferred, option, warrant, rsu, rsa). For preferred stock give the original
     issue_price per share and the liquidation_pref multiple; the exit waterfall pays shares x issue_price x multiple."""
-    store = CapTableStore()
+    store = CapTableStore(source="mcp")
     sc = ShareClass(id=str(uuid.uuid4())[:8], company_id=company_id, name=name,
                     type=ShareClassType(type), par_value=par_value, issue_price=issue_price,
                     liquidation_pref=liquidation_pref)
@@ -70,7 +70,7 @@ def captable_issue_grant(company_id: str, stakeholder_id: str, share_class_id: s
     from yoraito_captable.records import vesting_preset
     schedule = vesting_preset(vesting, cliff_months, vesting_months)
     issued = grant_date or _date.today().isoformat()
-    store = CapTableStore()
+    store = CapTableStore(source="mcp")
     try:
         if schedule is not None:
             store.save_vesting_schedule(schedule)
@@ -90,7 +90,7 @@ def captable_issue_grant(company_id: str, stakeholder_id: str, share_class_id: s
 def captable_add_safe(company_id: str, investor_id: str, amount: float, cap: float = 0.0,
                       discount: float = 0.0, date: str = "", type: str = "post_money") -> str:
     """Record a SAFE investment."""
-    store = CapTableStore()
+    store = CapTableStore(source="mcp")
     safe = SAFE(id=str(uuid.uuid4())[:8], company_id=company_id, investor_id=investor_id,
                 amount=amount, cap=cap if cap > 0 else None, discount=discount if discount > 0 else None,
                 date=date or __import__("datetime").date.today().isoformat(), type=SAFEType(type))
@@ -110,7 +110,7 @@ def captable_add_note(company_id: str, investor_id: str, principal: float, inter
                            interest_rate=interest_rate, issue_date=issue_date or _date.today().isoformat(),
                            maturity_date=maturity_date, conversion_cap=cap if cap > 0 else None,
                            conversion_discount=discount if discount > 0 else None)
-    store = CapTableStore()
+    store = CapTableStore(source="mcp")
     try:
         store.save_note(note)
     finally:
@@ -121,7 +121,7 @@ def captable_add_note(company_id: str, investor_id: str, principal: float, inter
 @mcp.tool(annotations=WRITE)
 def captable_track_valuation(company_id: str, fmv_per_share: float, date: str = "", provider: str = "") -> str:
     """Record a 409A valuation."""
-    store = CapTableStore()
+    store = CapTableStore(source="mcp")
     val = Valuation(id=str(uuid.uuid4())[:8], company_id=company_id,
                     date=date or __import__("datetime").date.today().isoformat(),
                     fmv_per_share=fmv_per_share, provider=provider)
@@ -136,7 +136,7 @@ def captable_ownership(company_id: str, as_of_date: str = "", fully_diluted: boo
     """Ownership on a fully diluted or issued basis. SAFEs and notes convert at their cap (or, with
     round_price_per_share, the lower of the cap price and the discounted round price)."""
     from yoraito_captable.records import load_company
-    store = CapTableStore()
+    store = CapTableStore(source="mcp")
     try:
         records = load_company(store, company_id)
     finally:
@@ -149,7 +149,7 @@ def captable_ownership(company_id: str, as_of_date: str = "", fully_diluted: boo
 
 def _records(company_id: str):
     from yoraito_captable.records import load_company
-    store = CapTableStore()
+    store = CapTableStore(source="mcp")
     try:
         return load_company(store, company_id)
     finally:
@@ -225,6 +225,17 @@ def captable_explain_scenario(company_id: str, investment: float = 0, pre_money:
     })
     return json.dumps({"explanation": explanation, "ownership_before": result.ownership_before,
                        "ownership_after": result.ownership_after}, indent=2)
+
+
+@mcp.tool(annotations=READ)
+def captable_changes(company_id: str, limit: int = 50) -> str:
+    """The change log: every write to this company (what, when, and whether from the CLI, web app or MCP), latest first."""
+    store = CapTableStore(source="mcp")
+    try:
+        rows = store.get_changes(company_id, limit)
+    finally:
+        store.close()
+    return json.dumps(rows, indent=2, default=str)
 
 
 def main():

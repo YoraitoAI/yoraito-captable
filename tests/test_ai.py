@@ -98,10 +98,14 @@ def test_scenario_explanations_use_labels(monkeypatch):
 
 def test_mcp_tools_say_whether_they_write():
     tools = {tool.name: tool for tool in asyncio.run(mcp_server.mcp.list_tools())}
-    assert len(tools) == 14
+    assert len(tools) >= 15
+    assert all(tool.annotations is not None and tool.annotations.read_only_hint is not None for tool in tools.values())
     assert tools["captable_issue_grant"].annotations.read_only_hint is False
     assert tools["captable_ownership"].annotations.read_only_hint is True
-    assert sum(1 for tool in tools.values() if tool.annotations.read_only_hint is False) == 7
+    assert tools["captable_changes"].annotations.read_only_hint is True
+    writes = {name for name, tool in tools.items() if tool.annotations.read_only_hint is False}
+    assert writes == {"captable_create_company", "captable_add_stakeholder", "captable_add_share_class", "captable_issue_grant",
+                      "captable_add_safe", "captable_add_note", "captable_track_valuation"}
 
 
 def test_a_database_held_by_another_process_gets_a_clear_message(yoraito_home):
