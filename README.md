@@ -41,6 +41,9 @@ yoraito-captable import-template cap-table.xlsx
 yoraito-captable import <company_id> cap-table.xlsx
 yoraito-captable import <company_id> cap-table.xlsx --commit
 
+# ASC 718 stock compensation expense by month, quarter or year (volatility and risk-free rate are inputs)
+yoraito-captable asc718 <company_id> --from 2026-01-01 --to 2026-12-31 --volatility 0.6 --rate 0.04 --file asc718-2026.xlsx
+
 # A holder's equity statement (HTML, print to PDF), and a grant's approval and acceptance with the signed documents
 yoraito-captable statement <company_id> <stakeholder_id> ana-ruiz.html
 yoraito-captable approve <grant_id> --board-date 2026-01-20 --accepted 2026-01-25 --agreement signed.pdf
@@ -144,6 +147,11 @@ yoraito-captable-mcp
   - **Equity statements** per holder: holdings, vesting, cost to exercise, spread at the 409A, the next 12 months of vesting. An HTML page to print or send; nothing is hosted.
   - **Approval and acceptance** per grant: board date and consent, acceptance date and signed agreement, kept in the local data folder. Grants not yet accepted are a dashboard task, and acceptances travel through OCF.
   - **Reports:** the cap table, securities ledger, vesting schedule and stakeholders, as .xlsx on any date.
+  - **ASC 718 expense** on the Reports page:
+    - fair value at grant: Black-Scholes with the simplified-method term for options; FMV for RSUs and restricted stock;
+    - straight line over vesting, never below the vested share;
+    - forfeitures only on unvested shares;
+    - by period, with an .xlsx of each grant's inputs.
   - Light and dark themes, and nothing loaded from the internet.
 - **MCP server** — 21 tools for AI agents, including `captable_list`, `captable_record_transaction` and `captable_check_grants` (checks proposed grants and shows the impact without issuing them); tools that change the cap table are marked as writes
 - **CLI** — full command-line interface

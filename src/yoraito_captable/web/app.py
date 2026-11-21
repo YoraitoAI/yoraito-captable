@@ -558,6 +558,44 @@ def company_document(company_id: str, name: str):
     return FileResponse(path, filename=path.name)
 
 
+# ---- ASC 718 -------------------------------------------------------------------------------------------------------
+
+def _asc718_inputs(values: dict) -> dict:
+    try:
+        return {"start": values["start"], "end": values["end"], "period": values.get("period") or "quarter",
+                "volatility": float(values.get("volatility") or 0.6), "rate": float(values.get("rate") or 0.04),
+                "contractual_years": float(values.get("contractual_years") or 10)}
+    except (KeyError, TypeError, ValueError):
+        raise HTTPException(status_code=400, detail="give start and end (YYYY-MM-DD), and volatility and rate as fractions") from None
+
+
+@app.post("/api/companies/{company_id}/asc718")
+def company_asc718(company_id: str, body: dict):
+    """Stock compensation expense by period, with each grant's fair value and inputs."""
+    from yoraito_captable.asc718 import expense
+    _, records = _company_records(company_id)
+    try:
+        return _json(expense(records, **_asc718_inputs(body)))
+    except ValueError as error:
+        raise HTTPException(status_code=400, detail=str(error)) from None
+
+
+@app.get("/api/companies/{company_id}/asc718.xlsx")
+def company_asc718_xlsx(company_id: str, start: str, end: str, period: str = "quarter", volatility: float = 0.6, rate: float = 0.04,
+                        contractual_years: float = 10.0):
+    from fastapi.responses import Response
+    from yoraito_captable.asc718 import expense, expense_xlsx
+    company, records = _company_records(company_id)
+    try:
+        report = expense(records, start, end, period, volatility, rate, contractual_years)
+    except ValueError as error:
+        raise HTTPException(status_code=400, detail=str(error)) from None
+    safe = "".join(ch if ch.isalnum() or ch in "-_" else "-" for ch in company.name).strip("-") or "company"
+    return Response(content=expense_xlsx(records, company.name, report),
+                    media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                    headers={"Content-Disposition": f'attachment; filename="{safe}-asc718-{start}-to-{end}.xlsx"'})
+
+
 @app.get("/api/health")
 def health():
     return {"status": "ok", "port": int(os.environ.get("YORAITO_PORT", DEFAULT_PORT))}

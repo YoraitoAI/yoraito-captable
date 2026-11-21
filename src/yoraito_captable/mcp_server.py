@@ -202,6 +202,16 @@ def captable_model_round(company_id: str, investment: float, pre_money: float, p
 
 
 @mcp.tool(annotations=READ)
+def captable_asc718(company_id: str, start: str, end: str, period: str = "quarter", volatility: float = 0.6,
+                    rate: float = 0.04, contractual_years: float = 10.0) -> str:
+    """ASC 718 stock compensation expense from start to end (YYYY-MM-DD) by month, quarter or year: each grant's fair
+    value at grant (Black-Scholes for options with the simplified-method term; FMV for RSUs and restricted stock),
+    straight-line over vesting, forfeitures when they happen. volatility and rate are fractions (0.6, 0.04)."""
+    from yoraito_captable.asc718 import expense
+    return json.dumps(expense(_records(company_id), start, end, period, volatility, rate, contractual_years), indent=2, default=str)
+
+
+@mcp.tool(annotations=READ)
 def captable_list(what: str, company_id: str = "") -> str:
     """List records: what is companies, stakeholders, share-classes, grants, safes, notes, valuations, plans (with
     pool usage), rounds, issuances or transactions (all but companies need company_id)."""
