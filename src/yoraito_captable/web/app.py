@@ -6,7 +6,7 @@ import os
 import json
 from pathlib import Path
 
-from fastapi import FastAPI, HTTPException, Form
+from fastapi import FastAPI, File, HTTPException, Form, UploadFile
 from fastapi.responses import HTMLResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 
@@ -327,6 +327,38 @@ def company_draft_issue(company_id: str, draft_id: str):
     """Issue every grant in the draft, or none of them when any row has an error."""
     _own_draft(company_id, draft_id)
     return _json(_drafts(lambda d, store: d.issue_draft(store, draft_id)))
+
+
+# ---- import --------------------------------------------------------------------------------------------------------
+
+@app.get("/api/import/template.xlsx")
+def import_template():
+    """The import workbook: one sheet per kind of record, and a sheet explaining the columns."""
+    from fastapi.responses import Response
+    from yoraito_captable.importer import template_xlsx
+    return Response(content=template_xlsx(), media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                    headers={"Content-Disposition": 'attachment; filename="cap-table-import-template.xlsx"'})
+
+
+@app.post("/api/companies/{company_id}/import")
+async def company_import(company_id: str, file: UploadFile = File(...), commit: bool = Form(False), sheet: str = Form("")):
+    """Preview (default) or run an import of an .xlsx workbook, or a .csv for one ``sheet``. Nothing is saved unless
+    ``commit`` is true and every row passes."""
+    from yoraito_captable import importer, service
+    data = await file.read()
+    store = CapTableStore(source="web")
+    try:
+        if (file.filename or "").lower().endswith(".csv"):
+            if not importer._sheet_for(sheet):
+                raise service.CapTableError("a CSV file holds one kind of record; choose which sheet it is")
+            workbook = importer.read_csv(data.decode("utf-8-sig"), importer._sheet_for(sheet))
+        else:
+            workbook = importer.read_xlsx(data)
+        return _json(importer.preview(store, company_id, workbook, commit))
+    except service.CapTableError as error:
+        raise HTTPException(status_code=400, detail=str(error)) from None
+    finally:
+        store.close()
 
 
 @app.get("/api/health")

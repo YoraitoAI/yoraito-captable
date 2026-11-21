@@ -35,6 +35,12 @@ yoraito-captable cancel <grant_id> --date 2027-06-30            # everything lef
 yoraito-captable repurchase <issuance_or_rsa_grant_id> 1000000 --price 0.0001
 yoraito-captable transfer <issuance_id> <to_stakeholder_id> 500000 --date 2027-03-01
 
+# Load an existing cap table: one workbook, a sheet per kind of record, rows refer to each other by name.
+# Previews unless --commit; nothing is saved unless every row passes.
+yoraito-captable import-template cap-table.xlsx
+yoraito-captable import <company_id> cap-table.xlsx
+yoraito-captable import <company_id> cap-table.xlsx --commit
+
 # Issue grants in a draft: load a CSV (names or ids), check it (errors, warnings, before/after), issue all or none
 yoraito-captable draft create <company_id> "July hires" --plan <plan_id>
 yoraito-captable draft load <draft_id> grants.csv
@@ -96,6 +102,7 @@ yoraito-captable-mcp
   - **Stakeholder pages** with vesting, cost to exercise and transactions.
   - **Forms** for every record: grants, stock, SAFEs, notes, exercises, transfers, valuations, classes, plans and rounds. They go through the same checks as the CLI.
   - **Health checks** split into required and recommended.
+  - **Import** of the workbook template, with a preview listing errors by sheet and row.
   - **Issue equity** in drafts:
     - a grid you can paste a spreadsheet into;
     - Check for errors, per row;
