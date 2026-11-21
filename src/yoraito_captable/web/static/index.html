@@ -185,6 +185,7 @@ textarea { width: 100%; min-height: 110px; padding: 8px; border: 1px solid var(-
 <div class="shell">
   <aside class="side" aria-label="Navigation">
     <div class="brand">yoraito-captable<small>Cap table on this computer</small></div>
+    <button class="btn small" id="goto" type="button" style="justify-content:space-between">Go to... <span class="muted">Ctrl K</span></button>
     <select id="company" aria-label="Company"></select>
     <nav class="nav" id="nav">
       <a href="#/dashboard" data-page="dashboard">Dashboard</a>
@@ -329,7 +330,7 @@ pages.captable = async main => {
   const controls = `<div class="row spread" style="margin-bottom:12px">
       <div class="row"><div class="seg" role="group" aria-label="View"><button type="button" data-view="class" aria-pressed="${state.view === "class"}">By class</button><button type="button" data-view="stakeholder" aria-pressed="${state.view === "stakeholder"}">By stakeholder</button></div>
       <label class="row muted" style="gap:6px"><input type="checkbox" id="pool" ${state.pool ? "checked" : ""}> Count the available pool in fully diluted</label></div>
-      <a class="btn" href="/api/companies/${cid()}/captable.xlsx?${q()}&include_unallocated_pool=${state.pool}">Export .xlsx</a></div>
+      <div class="row"><a class="btn" href="/api/companies/${cid()}/captable.xlsx?${q()}&include_unallocated_pool=${state.pool}">Export .xlsx</a><a class="btn" href="/api/companies/${cid()}/captable.xlsx?${q()}&include_unallocated_pool=${state.pool}&detail=summary" title="Class totals only, without each holder">Export class totals</a></div></div>
     <p class="lead">Outstanding counts shares issued on ${dateText(c.as_of_date)}. Fully diluted adds options, unvested RSUs, and SAFEs and notes as if they converted; preferred counts at its conversion ratio.</p>
     <div class="totals"><div><span>Fully diluted</span><strong>${n(c.total_fully_diluted)}</strong></div><div><span>Outstanding</span><strong>${n(c.total_issued)}</strong></div><div><span>Raised</span><strong>${raised ? money(raised) : "$0"}</strong></div>${c.pools.map(p => `<div><span>Available in ${esc(p.name)}</span><strong>${n(p.available)}</strong></div>`).join("")}</div>`;
   let body;
@@ -904,6 +905,35 @@ async function render() {
   catch (e) { body.innerHTML = `<div class="panel empty" role="alert"><strong>Could not load this page</strong>${esc(e.message)}</div>`; }
   refreshHealthCount();
 }
+
+/* Go to: pages and people by name, from anywhere (Ctrl+K or the button). */
+function goTo() {
+  if (!state.company || document.querySelector("#gotoq")) return;
+  let items = Object.entries(titles).map(([k, t]) => ({ label: t, hint: "Page", href: `#/${k}` }));
+  const dlg = document.createElement("dialog");
+  dlg.className = "panel"; dlg.style.cssText = "padding:0;max-width:520px;width:calc(100% - 32px);color:var(--text);background:var(--surface);margin-top:12vh";
+  dlg.innerHTML = `<div class="body"><input id="gotoq" type="search" placeholder="A page or a person" aria-label="Go to" autocomplete="off" style="width:100%;padding:9px 10px;border:1px solid var(--line-strong);border-radius:var(--radius);background:var(--surface)"></div><div id="gotolist" role="listbox" style="max-height:50vh;overflow:auto;border-top:1px solid var(--line)"></div>`;
+  document.body.append(dlg); dlg.showModal();
+  const input = $("#gotoq", dlg);
+  let pick = 0, shown = items;
+  const filter = () => { const t = input.value.toLowerCase(); shown = items.filter(x => x.label.toLowerCase().includes(t)); pick = Math.min(pick, Math.max(shown.length - 1, 0)); };
+  const draw = () => { $("#gotolist", dlg).innerHTML = shown.slice(0, 30).map((x, i) => `<a href="${x.href}" role="option" aria-selected="${i === pick}" style="display:flex;justify-content:space-between;gap:12px;padding:9px 16px;color:var(--text);text-decoration:none;${i === pick ? "background:var(--accent-soft)" : ""}"><span>${esc(x.label)}</span><span class="muted">${esc(x.hint)}</span></a>`).join("") || '<div class="empty">Nothing matches.</div>'; };
+  input.oninput = () => { pick = 0; filter(); draw(); };
+  input.onkeydown = e => {
+    if (e.key === "ArrowDown") { pick = Math.min(pick + 1, shown.length - 1); draw(); e.preventDefault(); }
+    if (e.key === "ArrowUp") { pick = Math.max(pick - 1, 0); draw(); e.preventDefault(); }
+    if (e.key === "Enter" && shown[pick]) { location.hash = shown[pick].href; dlg.close(); }
+  };
+  dlg.addEventListener("click", e => { if (e.target.closest("a")) dlg.close(); });
+  dlg.addEventListener("close", () => dlg.remove());
+  draw(); input.focus();
+  api(`/api/companies/${cid()}/records/stakeholders`).then(people => {
+    items = items.concat(people.map(p => ({ label: p.name, hint: cap(p.type), href: `#/stakeholders/${encodeURIComponent(p.id)}` })));
+    filter(); draw();
+  }).catch(() => {});
+}
+$("#goto").onclick = goTo;
+document.addEventListener("keydown", e => { if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "k") { e.preventDefault(); goTo(); } });
 
 $("#company").onchange = e => {
   if (e.target.value === "__new") { location.hash = "#/new"; render(); return; }

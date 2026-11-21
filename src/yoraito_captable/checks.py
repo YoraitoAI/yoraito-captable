@@ -58,6 +58,55 @@ def compliance_findings(records: CompanyRecords, as_of: date | None = None) -> l
     return findings
 
 
+def integrity_findings(records: CompanyRecords) -> list[dict]:
+    """Data that cannot be right, for databases written before every write was checked (or edited by hand):
+    duplicate names, records pointing at a holder, class or plan that is not in the company, and transactions that
+    take more than was there."""
+    from collections import Counter
+
+    from .ownership import positions
+    findings: list[dict] = []
+    people = {s.id for s in records.stakeholders}
+    classes = {c.id for c in records.share_classes}
+    plans = {p.id for p in records.plans}
+    for kind, names in (("stakeholder", [s.name for s in records.stakeholders]), ("share class", [c.name for c in records.share_classes])):
+        for name, count in Counter(" ".join(n.split()).casefold() for n in names).items():
+            if count > 1:
+                findings.append(_finding("duplicate-name", "error", f"{count} {kind}s are named {name!r}; merge them or rename one."))
+    for g in records.grants:
+        if g.stakeholder_id not in people:
+            findings.append(_finding("missing-holder", "error", f"Grant {g.id} belongs to a stakeholder that is not in this company.", grant_id=g.id))
+        if g.share_class_id not in classes:
+            findings.append(_finding("missing-class", "error", f"Grant {g.id} is in a share class that is not in this company.", grant_id=g.id))
+        if g.plan_id and g.plan_id not in plans:
+            findings.append(_finding("missing-plan", "error", f"Grant {g.id} draws from a plan that is not in this company.", grant_id=g.id))
+    for i in records.issuances:
+        if i.stakeholder_id not in people or i.share_class_id not in classes:
+            findings.append(_finding("missing-holder", "error", f"Stock issuance {i.id} points at a holder or class that is not in this company."))
+    for s in records.safes:
+        if s.investor_id not in people:
+            findings.append(_finding("missing-holder", "error", f"SAFE {s.id} belongs to an investor that is not in this company.", safe_id=s.id))
+    for n in records.notes:
+        if n.investor_id not in people:
+            findings.append(_finding("missing-holder", "error", f"Note {n.id} belongs to an investor that is not in this company."))
+    known = {g.id for g in records.grants} | {i.id for i in records.issuances}
+    for t in records.transactions:
+        if t.security_id not in known:
+            findings.append(_finding("missing-security", "error", f"Transaction {t.id} ({t.kind.value} on {t.date}) is on a security that is not in this company."))
+    moves, holdings = positions(records.grants, records.issuances, [t for t in records.transactions if t.security_id in known], date.max)
+    grants = {g.id: g for g in records.grants}
+    for grant_id, move in moves.items():
+        if sum(move.values()) > grants[grant_id].quantity:
+            findings.append(_finding("over-used", "error", f"Grant {grant_id} has {sum(move.values()):,} exercised, cancelled or "
+                                     f"repurchased, more than its {grants[grant_id].quantity:,}.", grant_id=grant_id))
+    for issuance_id, held in holdings.items():
+        for holder, quantity in held.items():
+            if quantity < 0:
+                findings.append(_finding("over-used", "error", f"Stock issuance {issuance_id}: transactions take {-quantity:,} more "
+                                         "shares from a holder than they held."))
+    return findings
+
+
 def anomaly_findings(records: CompanyRecords, as_of: date | None = None) -> list[dict]:
     """Patterns worth a look: a single grant over 10% of the fully diluted shares, option grants past their
     expiration date still marked active, SAFEs with neither cap nor discount, the same grant entered twice, a plan
