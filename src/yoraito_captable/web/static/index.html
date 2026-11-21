@@ -605,7 +605,18 @@ pages.import = async main => {
       <div class="field"><label for="impfile">Workbook (.xlsx) or one sheet (.csv) <span class="req">*</span></label><input id="impfile" name="file" type="file" accept=".xlsx,.csv" required></div>
       <div class="field"><label for="impsheet">For a .csv, which sheet</label><select id="impsheet" name="sheet"><option value=""></option>${["Share classes", "Stakeholders", "Equity plans", "Valuations", "Rounds", "Stock", "Grants", "SAFEs", "Notes"].map(x => `<option>${x}</option>`).join("")}</select></div>
       <div class="actions"><button class="btn" type="submit">Preview</button><button class="btn primary" type="button" id="impgo" disabled>Import</button><a class="btn" href="/api/import/template.xlsx">Download the template</a></div>
-    </form></div></section><div id="impout"></div></div>`;
+    </form></div></section><div id="impout"></div>
+    <section class="panel"><header><h2>Open Cap Table Format (OCF 1.2.0)</h2><a class="btn small" href="/api/companies/${cid()}/ocf.zip">Export this company</a></header>
+      <div class="body"><p class="muted" style="margin:0 0 10px">Move a cap table between tools. Export writes every record and transaction; import reads an OCF .zip into this company after a preview.</p>
+      <div class="row"><input id="ocffile" type="file" accept=".zip,.json" aria-label="OCF package"><button class="btn" id="ocfprev">Preview</button><button class="btn primary" id="ocfgo" disabled>Import</button></div><div id="ocfout" style="margin-top:12px"></div></div></section></div>`;
+  const ocfSend = async commit => {
+    const f = $("#ocffile").files[0]; if (!f) { toast("Choose an OCF .zip first"); return null; }
+    const fd = new FormData(); fd.append("file", f); fd.append("commit", commit ? "true" : "false");
+    return api(`/api/companies/${cid()}/ocf-import`, { method: "POST", body: fd });
+  };
+  const ocfShow = r => { $("#ocfout").innerHTML = `<p style="margin:0 0 6px">${r.ok ? `<span class="badge ok">${r.imported ? "Imported" : "Ready to import"}</span>` : `<span class="badge required">${r.problems.length} problem${r.problems.length > 1 ? "s" : ""}, nothing saved</span>`} OCF ${esc(r.ocf_version || "")}${r.issuer ? `, issuer ${esc(r.issuer)}` : ""}</p><div class="muted">${Object.entries(r.added).map(([k, v]) => `${esc(k)}: ${n(v)}`).join(", ")}</div>${r.problems.map(p => `<span style="color:var(--required);display:block">${esc(p)}</span>`).join("")}`; };
+  $("#ocfprev").onclick = async () => { try { const r = await ocfSend(false); if (r) { ocfShow(r); $("#ocfgo").disabled = !r.ok; } } catch (e) { $("#ocfout").innerHTML = `<div class="formerr" role="alert">${esc(e.message)}</div>`; } };
+  $("#ocfgo").onclick = async () => { if (!confirm("Import this OCF package into the cap table?")) return; try { const r = await ocfSend(true); ocfShow(r); $("#ocfgo").disabled = true; if (r.imported) toast("Imported"); } catch (e) { toast(e.message); } };
   const send = async commit => {
     const f = $("#impfile").files[0]; if (!f) { toast("Choose a file first"); return null; }
     const fd = new FormData(); fd.append("file", f); fd.append("sheet", $("#impsheet").value); fd.append("commit", commit ? "true" : "false");
