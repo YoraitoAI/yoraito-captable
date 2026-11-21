@@ -196,6 +196,7 @@ textarea { width: 100%; min-height: 110px; padding: 8px; border: 1px solid var(-
       <a href="#/scenarios" data-page="scenarios">Scenarios</a>
       <a href="#/compliance" data-page="compliance">Compliance</a>
       <a href="#/health" data-page="health">Health checks <span class="count" id="health-count" hidden></span></a>
+      <a href="#/reports" data-page="reports">Reports</a>
       <a href="#/activity" data-page="activity">Activity</a>
       <hr>
       <a href="#/settings" data-page="settings">Classes, plans and rounds</a>
@@ -696,6 +697,14 @@ pages.scenarios = async (main, tab = "round") => {
   f.requestSubmit();
 };
 
+pages.reports = async main => {
+  main.innerHTML = skeleton(4);
+  const reports = await api("/api/reports");
+  main.innerHTML = `<p class="lead">Excel workbooks as of ${dateText(state.asOf)} (change the date at the top). Totals and percentages are formulas, so the files keep working when you edit them.</p>
+    <section class="panel">${reports.map(r => `<div class="task"><span class="bar" style="background:var(--accent)"></span><span><span class="t">${esc(r.title)}</span><span class="muted" style="display:block;font-size:13px">${esc(r.description)}</span></span><a class="btn small" href="/api/companies/${cid()}/reports/${r.name}.xlsx?${q()}">Download .xlsx</a></div>`).join("")}</section>
+    <p class="muted">Also: <a href="/api/companies/${cid()}/ocf.zip">the whole cap table as OCF</a> for another tool, and <a href="#/compliance">Form 3921 data</a> on the Compliance page.</p>`;
+};
+
 pages.valuations = async main => {
   main.innerHTML = skeleton(4);
   const { valuations } = await lists("valuations");
@@ -783,7 +792,7 @@ pages.settings = async main => {
 };
 
 /* ---------- shell ---------- */
-const titles = { scenarios: "Scenarios", compliance: "Compliance", import: "Import a cap table", issue: "Issue equity", dashboard: "Dashboard", captable: "Cap table", stakeholders: "Stakeholders", securities: "Securities", valuations: "Valuations (409A)", health: "Health checks", activity: "Activity", settings: "Classes, plans and rounds" };
+const titles = { reports: "Reports", scenarios: "Scenarios", compliance: "Compliance", import: "Import a cap table", issue: "Issue equity", dashboard: "Dashboard", captable: "Cap table", stakeholders: "Stakeholders", securities: "Securities", valuations: "Valuations (409A)", health: "Health checks", activity: "Activity", settings: "Classes, plans and rounds" };
 function setTitle(text) { const h = $("#title"); if (h) h.textContent = text; document.title = `${text} · yoraito-captable`; }
 
 function welcome(main) {
