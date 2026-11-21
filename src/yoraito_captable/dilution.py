@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, field
+from decimal import ROUND_FLOOR, Decimal
 
 
 @dataclass
@@ -95,6 +96,17 @@ def _common_price(remaining: float, common: list[Shareholder], options: list[Sha
     return high
 
 
+def _to_cents(amounts: list[float]) -> list[Decimal]:
+    """Round payouts to whole cents so they add up to the total paid out, also rounded to the cent: each gets its
+    amount rounded down, and the cents left go one each to the largest remainders (ties to the earlier holder)."""
+    exact = [Decimal(repr(float(a))) for a in amounts]
+    floors = [a.quantize(Decimal("0.01"), rounding=ROUND_FLOOR) for a in exact]
+    left = int((sum(exact, Decimal(0)).quantize(Decimal("0.01")) - sum(floors, Decimal(0))) * 100)
+    for i in sorted(range(len(exact)), key=lambda i: (-(exact[i] - floors[i]), i))[:max(left, 0)]:
+        floors[i] += Decimal("0.01")
+    return floors
+
+
 def waterfall_analysis(
     exit_price: float,
     shareholders: list[Shareholder],
@@ -135,12 +147,13 @@ def waterfall_analysis(
             break
         converting.update(better)
 
+    cents = _to_cents([proceeds[id(h)] for h in holders])
     total_shares = sum(h.shares for h in holders)
     distribution = [{
         "name": h.name, "type": h.type, "shares": h.shares,
         "percentage": round(h.shares / total_shares * 100, 2) if total_shares else 0.0,
         "preference": round(h.preference, 2),
         "converted": id(h) in position and position[id(h)] in converting,
-        "proceeds": round(proceeds[id(h)], 2),
-    } for h in holders]
+        "proceeds": float(cents[i]),
+    } for i, h in enumerate(holders)]
     return {"total_proceeds": exit_price, "total_shares": total_shares, "price_per_common_share": round(price, 6), "distribution": distribution}

@@ -7,8 +7,10 @@ or surrounding spaces. A refused write raises :class:`CapTableError` with a mess
 
 from __future__ import annotations
 
+import math
 import uuid
 from datetime import date, datetime
+from decimal import Decimal
 from typing import Any
 
 from .models import (
@@ -53,11 +55,30 @@ def _choice(enum: type, value: str, label: str):
 
 
 def _positive(value: float | int, label: str, allow_zero: bool = False) -> None:
+    if isinstance(value, float) and not math.isfinite(value):
+        raise CapTableError(f"{label} must be a number, not {value!r}")
     if value is None or value < 0 or (value == 0 and not allow_zero):
         raise CapTableError(f"{label} must be {'zero or more' if allow_zero else 'more than zero'}, not {value!r}")
 
 
 # ---- look-ups -------------------------------------------------------------------------------------------------------
+
+def _amount(value: float | int | None, label: str, allow_zero: bool = False) -> float | None:
+    """A money amount (not a per-share price) to 4 decimal places, read as the Decimal it was written as
+    (yoraito-core's money parsing). Stored as DOUBLE, which holds 4 decimal places exactly below $100 billion."""
+    if value is None:
+        return None
+    from yoraito_core.money import parse_json_amount
+    try:
+        amount = parse_json_amount(value)
+    except ValueError:
+        raise CapTableError(f"{label} must be an amount, not {value!r}") from None
+    if amount < 0 or (amount == 0 and not allow_zero):
+        raise CapTableError(f"{label} must be {'zero or more' if allow_zero else 'more than zero'}, not {value!r}")
+    if abs(amount) >= Decimal("1e11"):
+        raise CapTableError(f"{label} {value!r} is too large to store exactly")
+    return float(amount)
+
 
 def get_company(store: CapTableStore, company_id: str) -> Company:
     row = next((row for row in store.get_companies() if row["id"] == company_id), None)
@@ -219,9 +240,12 @@ def add_safe(store: CapTableStore, company_id: str, investor_id: str, amount: fl
              discount: float | None = None, safe_date: str = "", type: str = "post_money") -> SAFE:
     get_company(store, company_id)
     get_stakeholder(store, company_id, investor_id)
-    _positive(amount, "SAFE amount")
+    amount = _amount(amount, "SAFE amount")
     if cap is not None and cap <= 0:
         cap = None
+    cap = _amount(cap, "valuation cap")
+    if discount is not None:
+        _positive(discount, "discount", allow_zero=True)
     if discount is not None and not 0 <= discount < 1:
         raise CapTableError(f"discount is a fraction between 0 and 1 (0.2 for 20%), not {discount!r}")
     safe = SAFE(id=new_id(), company_id=company_id, investor_id=investor_id, amount=amount, cap=cap, discount=discount or None,
@@ -234,8 +258,11 @@ def add_note(store: CapTableStore, company_id: str, investor_id: str, principal:
              issue_date: str = "", maturity_date: str = "", cap: float | None = None, discount: float | None = None) -> ConvertibleNote:
     get_company(store, company_id)
     get_stakeholder(store, company_id, investor_id)
-    _positive(principal, "principal")
+    principal = _amount(principal, "principal")
     _positive(interest_rate, "interest rate", allow_zero=True)
+    cap = _amount(cap, "conversion cap") if cap and cap > 0 else None
+    if discount is not None:
+        _positive(discount, "discount", allow_zero=True)
     if discount is not None and not 0 <= discount < 1:
         raise CapTableError(f"discount is a fraction between 0 and 1 (0.2 for 20%), not {discount!r}")
     note = ConvertibleNote(id=new_id(), company_id=company_id, investor_id=investor_id, principal=principal,
@@ -297,7 +324,7 @@ def add_round(store: CapTableStore, company_id: str, name: str, close_date: str 
     if any(_key(row["name"]) == _key(name) for row in store.get_rounds(company_id)):
         raise CapTableError(f"a round named {name!r} already exists in this company")
     _positive(price_per_share, "price per share", allow_zero=True)
-    _positive(pre_money, "pre-money valuation", allow_zero=True)
+    pre_money = _amount(pre_money, "pre-money valuation", allow_zero=True)
     if share_class_id:
         get_share_class(store, company_id, share_class_id)
     round_ = FinancingRound(id=new_id(), company_id=company_id, name=name, close_date=_date(close_date, "close date"),

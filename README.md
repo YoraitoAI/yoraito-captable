@@ -98,6 +98,12 @@ yoraito-captable-mcp
 - **BYOAI** — OpenAI, Anthropic, Ollama, any OpenAI-compatible endpoint
 - **Local data** — the cap table stays on your machine. The optional AI notes send it to the model you configure, with stakeholder names and emails replaced by labels; with Ollama nothing leaves the machine
 
+## Money
+
+- **Calculated in Decimal where it decides an answer.** SAFE and note conversion prices and shares, note interest, and waterfall payouts are computed in Decimal. Shares are rounded down only at the end, and payouts are whole cents that add up to the amount paid out.
+- **Amounts are checked.** SAFE amounts, caps, note principal and pre-money valuations are read through yoraito-core's money parsing and kept to 4 decimal places. NaN, infinity and amounts of $100 billion or more are refused, and so is NaN or infinity anywhere else.
+- **Storage.** Amounts are stored as DOUBLE, which holds 4 decimal places exactly below $100 billion, and are read back through their shortest text form.
+
 ## Share class terms
 
 - **Conversion ratio** is applied: fully diluted counts preferred stock as the common it converts into (shares x ratio), and so does the exit waterfall when preferred converts.
