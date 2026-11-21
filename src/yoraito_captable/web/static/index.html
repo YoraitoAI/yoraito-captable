@@ -395,19 +395,39 @@ pages.stakeholder = async (main, id) => {
   const d = await api(`/api/companies/${cid()}/stakeholders/${encodeURIComponent(id)}?${q()}`);
   setTitle(d.stakeholder.name);
   const r = d.row || {};
-  const grants = d.grants.map(g => `<tr><td>${esc(g.type.toUpperCase())}<div class="mono">${esc(g.id)}</div></td><td>${dateText(g.grant_date)}</td><td class="n">${n(g.quantity)}</td><td class="n">${n(g.vested)}</td><td class="n">${n(g.unvested)}</td><td class="n">${n(g.exercised)}</td><td class="n">${g.exercise_price ? price(g.exercise_price) : ""}</td><td class="n">${g.exercisable ? money(g.cost_to_exercise) : ""}</td><td class="n">${g.value_at_fmv ? money(g.value_at_fmv) : ""}</td><td>${g.board_approval_date ? dateText(g.board_approval_date) : '<span class="badge attention">Missing</span>'}</td><td class="row" style="flex-wrap:nowrap">${g.exercisable ? `<button class="btn small" data-act="exercise" data-id="${esc(g.id)}" data-max="${g.exercisable}">Exercise</button>` : ""}${g.status === "active" && g.vested + g.unvested > g.exercised ? `<button class="btn small" data-act="cancel" data-id="${esc(g.id)}">Cancel</button>` : ""}</td></tr>`);
+  const grants = d.grants.map(g => `<tr><td>${esc(g.type.toUpperCase())}<div class="mono">${esc(g.id)}</div></td><td>${dateText(g.grant_date)}</td><td class="n">${n(g.quantity)}</td><td class="n">${n(g.vested)}</td><td class="n">${n(g.unvested)}</td><td class="n">${n(g.exercised)}</td><td class="n">${g.exercise_price ? price(g.exercise_price) : ""}</td><td class="n">${g.exercisable ? money(g.cost_to_exercise) : ""}</td><td class="n">${g.value_at_fmv ? money(g.value_at_fmv) : ""}</td><td>${g.board_approval_date ? dateText(g.board_approval_date) : '<span class="badge attention">Missing</span>'}${g.board_consent_document ? ` <a href="/api/companies/${cid()}/documents/${encodeURIComponent(g.board_consent_document)}">consent</a>` : ""}</td><td>${g.accepted_date ? dateText(g.accepted_date) : '<span class="badge neutral">Not yet</span>'}${g.agreement_document ? ` <a href="/api/companies/${cid()}/documents/${encodeURIComponent(g.agreement_document)}">signed</a>` : ""}</td><td class="row" style="flex-wrap:nowrap"><button class="btn small" data-approve="${esc(g.id)}">Approval</button>${g.exercisable ? `<button class="btn small" data-act="exercise" data-id="${esc(g.id)}" data-max="${g.exercisable}">Exercise</button>` : ""}${g.status === "active" && g.vested + g.unvested > g.exercised ? `<button class="btn small" data-act="cancel" data-id="${esc(g.id)}">Cancel</button>` : ""}</td></tr>`);
   const stock = d.stock.map(s => `<tr><td>${esc(s.share_class)}<div class="mono">${esc(s.id)}</div></td><td>${esc(s.certificate)}</td><td>${dateText(s.issue_date)}</td><td class="n">${n(s.quantity)}</td><td class="n">${n(s.held)}</td><td class="n">${price(s.price_per_share)}</td></tr>`);
   const txns = d.transactions.map(t => `<tr><td>${dateText(t.date)}</td><td>${esc(t.kind)}</td><td class="mono">${esc(t.security_id)}</td><td class="n">${n(t.quantity)}</td><td class="n">${t.price_per_share ? price(t.price_per_share) : ""}</td></tr>`);
-  main.innerHTML = `<p class="lead">${esc(cap(d.stakeholder.type))}${d.stakeholder.email ? ", " + esc(d.stakeholder.email) : ""}. <a href="#/stakeholders">All stakeholders</a></p>
+  main.innerHTML = `<div class="row spread"><p class="lead" style="margin:0">${esc(cap(d.stakeholder.type))}${d.stakeholder.email ? ", " + esc(d.stakeholder.email) : ""}. <a href="#/stakeholders">All stakeholders</a></p><a class="btn" target="_blank" rel="noopener" href="/api/companies/${cid()}/stakeholders/${encodeURIComponent(id)}/statement.html?${q()}">Equity statement</a></div>
     <div class="totals"><div><span>Fully diluted</span><strong>${n(r.shares || 0)}</strong></div><div><span>Of the company</span><strong>${pct(r.percentage || 0)}</strong></div><div><span>Outstanding</span><strong>${n(r.issued || 0)}</strong></div><div><span>Vested</span><strong>${n(r.vested || 0)}</strong></div>${d.fmv_per_share ? `<div><span>409A FMV</span><strong>${price(d.fmv_per_share)}</strong></div>` : ""}</div>
     <div class="stack">
-    <section class="panel"><header><h2>Grants</h2></header>${table([{ label: "Grant" }, { label: "Granted" }, { label: "Quantity", n: 1 }, { label: "Vested", n: 1 }, { label: "Unvested", n: 1 }, { label: "Exercised", n: 1 }, { label: "Exercise price", n: 1 }, { label: "Cost to exercise", n: 1, title: "Vested, unexercised options x exercise price" }, { label: "Spread at FMV", n: 1, title: "(FMV - exercise price) x exercisable options" }, { label: "Board approval" }, { label: "" }], grants, "No grants.")}
+    <section class="panel"><header><h2>Grants</h2></header>${table([{ label: "Grant" }, { label: "Granted" }, { label: "Quantity", n: 1 }, { label: "Vested", n: 1 }, { label: "Unvested", n: 1 }, { label: "Exercised", n: 1 }, { label: "Exercise price", n: 1 }, { label: "Cost to exercise", n: 1, title: "Vested, unexercised options x exercise price" }, { label: "Spread at FMV", n: 1, title: "(FMV - exercise price) x exercisable options" }, { label: "Board approval" }, { label: "Accepted" }, { label: "" }], grants, "No grants.")}
       ${d.grants.filter(g => g.vesting_months).map(g => `<div class="body"><div class="muted" style="font-size:12px">${esc(g.type.toUpperCase())} ${esc(g.id)}: ${g.cliff_months}-month cliff, ${g.vesting_months} months in all</div>${vestingChart(g)}</div>`).join("")}</section>
     <section class="panel"><header><h2>Stock</h2></header>${table([{ label: "Class" }, { label: "Certificate" }, { label: "Issued" }, { label: "Quantity", n: 1 }, { label: "Held now", n: 1 }, { label: "Price paid", n: 1 }], stock, "No stock issued.")}</section>
     <section class="panel"><header><h2>Transactions</h2></header>${table([{ label: "Date" }, { label: "Kind" }, { label: "Security" }, { label: "Quantity", n: 1 }, { label: "Price", n: 1 }], txns, "No transactions.")}</section>
     </div>`;
   main.querySelectorAll("[data-act]").forEach(b => b.onclick = () => transactionDialog(b.dataset.act, b.dataset.id, b.dataset.max));
+  main.querySelectorAll("[data-approve]").forEach(b => b.onclick = () => approvalDialog(b.dataset.approve));
 };
+
+function approvalDialog(grantId) {
+  const dlg = document.createElement("dialog");
+  dlg.className = "panel"; dlg.style.cssText = "padding:0;max-width:560px;width:calc(100% - 32px);color:var(--text);background:var(--surface)";
+  dlg.innerHTML = `<header><h2>Approval and acceptance</h2><button class="btn small" type="button" data-close>Close</button></header><div class="body"><form class="f" id="apform">
+    <div class="field"><label for="ap-board">Board approval date</label><input id="ap-board" name="board_approval_date" type="date"></div>
+    <div class="field"><label for="ap-consent">Board consent (PDF)</label><input id="ap-consent" name="board_consent" type="file"></div>
+    <div class="field"><label for="ap-acc">Accepted by the holder on</label><input id="ap-acc" name="accepted_date" type="date"></div>
+    <div class="field"><label for="ap-agr">Signed agreement (PDF)</label><input id="ap-agr" name="agreement" type="file"></div>
+    <div class="actions"><button class="btn primary" type="submit">Save</button><span class="muted">Empty fields keep what is recorded. Files are kept in the cap table's folder on this computer.</span></div></form></div>`;
+  dlg.querySelector("[data-close]").onclick = () => dlg.close();
+  dlg.querySelector("#apform").onsubmit = async e => {
+    e.preventDefault();
+    try { await api(`/api/companies/${cid()}/grants/${encodeURIComponent(grantId)}/approval`, { method: "POST", body: new FormData(e.target) }); dlg.close(); toast("Saved"); render(); }
+    catch (err) { e.target.insertAdjacentHTML("afterbegin", `<div class="formerr" role="alert">${esc(err.message)}</div>`); }
+  };
+  dlg.addEventListener("close", () => dlg.remove());
+  document.body.append(dlg); dlg.showModal();
+}
 
 function transactionDialog(kind, securityId, max) {
   const dlg = document.createElement("dialog");

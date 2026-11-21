@@ -140,6 +140,9 @@ class EquityGrant:
     election_83b: bool = False
     created_at: str = ""
     plan_id: str | None = None     # the equity plan (option pool) the grant is drawn from
+    accepted_date: str = ""        # when the holder accepted (signed) the grant
+    board_consent_document: str = ""   # stored file names in the cap table's documents folder
+    agreement_document: str = ""
 
 
 @dataclass

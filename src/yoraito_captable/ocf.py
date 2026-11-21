@@ -217,6 +217,11 @@ def export_ocf(records: CompanyRecords, company) -> dict[str, dict]:
                 item["exercise_price"] = money(g.exercise_price)
             txs.append(item)
 
+    for g in records.grants:
+        if g.accepted_date and (g.grant_type == GrantType.RSA or g.grant_type in COMPENSATION):
+            kind = "TX_STOCK_ACCEPTANCE" if g.grant_type == GrantType.RSA else "TX_EQUITY_COMPENSATION_ACCEPTANCE"
+            txs.append({"object_type": kind, "id": f"tx-accept-{g.id}", "security_id": g.id, "date": g.accepted_date, "comments": []})
+
     for s in records.safes:
         mechanism = {"type": "SAFE_CONVERSION", "conversion_mfn": bool(s.mfn),
                      "conversion_timing": "POST_MONEY" if s.type.value == "post_money" else "PRE_MONEY"}
@@ -501,6 +506,11 @@ def _apply(store: CapTableStore, company_id: str, files: dict[str, dict]) -> dic
                                                                      from_stakeholder_id=holder))
             if t.get("balance_security_id"):
                 where[t["balance_security_id"]] = (root, holder)
+        elif kind in ("TX_STOCK_ACCEPTANCE", "TX_EQUITY_COMPENSATION_ACCEPTANCE") and (
+                ids.get(t["security_id"]) or where.get(t["security_id"], ("", ""))[0]) in {g["id"] for g in store.get_grants(company_id)}:
+            from .statements import record_approval
+            grant_id = ids.get(t["security_id"]) or where[t["security_id"]][0]
+            attempt("acceptance", lambda grant_id=grant_id, t=t: record_approval(store, grant_id, accepted_date=t["date"]))
         elif kind in NO_EFFECT:
             skipped[kind] += 1
         else:
