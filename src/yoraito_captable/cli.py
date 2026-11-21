@@ -290,6 +290,10 @@ def main(argv=None):
     dr_check.add_argument("draft_id")
     dr_issue = dr_sub.add_parser("issue", help="Issue every grant in the draft, or none if a row has an error")
     dr_issue.add_argument("draft_id")
+    dr_doc = dr_sub.add_parser("agreement", help="Read a grant agreement (.docx, .pdf, .txt) and add the grant it describes to a draft")
+    dr_doc.add_argument("draft_id")
+    dr_doc.add_argument("file")
+    dr_doc.add_argument("--ai", action="store_true", help="also ask the configured model (known stakeholder names are hidden)")
     dr_list = dr_sub.add_parser("list", help="List drafts")
     dr_list.add_argument("company_id")
 
@@ -632,6 +636,18 @@ def _draft_command(args) -> None:
             text = Path(args.csv_file).read_text(encoding="utf-8-sig")
             draft = drafts.save_rows(store, args.draft_id, drafts.parse_csv(text))
             print(f"Loaded {len(draft.rows)} row(s) into draft {draft.name}")
+        elif args.action == "agreement":
+            from .agreements import propose
+            draft = drafts.get_draft(store, args.draft_id)
+            proposal = propose(store, draft.company_id, Path(args.file).name, Path(args.file).read_bytes(), args.ai)
+            for field, item in proposal["fields"].items():
+                print(f"  {field:<20} {item['value']!s:<24} {item['by']}: \"{item['source'][:90]}\"")
+            for note in proposal["notes"] + ([proposal["model_error"]] if proposal["model_error"] else []):
+                print(f"  Note: {note}")
+            if proposal["missing"]:
+                print(f"  Not found: {', '.join(proposal['missing'])}")
+            draft = drafts.save_rows(store, draft.id, draft.rows + [proposal["row"]])
+            print(f"Added to draft {draft.name} ({len(draft.rows)} row(s)); check it before issuing")
         elif args.action == "list":
             for draft in drafts.list_drafts(store, args.company_id):
                 print(f"  {draft.id}  {draft.status:<12} {len(draft.rows):>4} row(s)  {draft.name}")

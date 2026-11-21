@@ -30,6 +30,8 @@ yoraito-core = { git = "https://github.com/YoraitoAI/yoraito-core", branch = "ma
 
 [project.optional-dependencies]
 ai = ["anthropic>=0.40", "openai>=1.0"]
+# Reading grant agreements as PDF (``agreements.py``); .docx and .txt need nothing extra.
+documents = ["pypdf>=4"]
 
 [build-system]
 requires = ["hatchling>=1.24"]

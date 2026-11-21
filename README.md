@@ -67,6 +67,8 @@ yoraito-captable draft create <company_id> "July hires" --plan <plan_id>
 yoraito-captable draft load <draft_id> grants.csv
 yoraito-captable draft check <draft_id>
 yoraito-captable draft issue <draft_id>
+# Read a grant agreement (.docx, .txt; .pdf with pip install yoraito-captable[documents]) into a draft; --ai also asks the model
+yoraito-captable draft agreement <draft_id> offer-letter.docx
 
 # View ownership (on a date; --include-pool adds the available pool to fully diluted)
 yoraito-captable ownership <company_id>
@@ -183,6 +185,7 @@ export YORAITO_AI_BASE_URL=http://localhost:11434/v1
 
 - **Code calculates.** Ownership, conversions, dilution, waterfalls and the compliance and anomaly findings come from code. The model adds notes on top and is told not to compute numbers.
 - **A grant-size suggestion is an AI proposal**, returned marked as one ("AI proposal", with a note to review it), and never recorded by itself.
+- **Agreements are read by rules first.** Uploading an agreement to a draft finds the holder, type, shares, prices, dates and vesting, each with the words they came from. A model is asked only when the person ticks the box. Names of known stakeholders are replaced by labels before the text is sent, but other names in the document are sent as written, and the page says so. A value the model gives is kept only if the text it quotes is in the document word for word, and it is marked "AI proposal". Nothing is issued until the draft is.
 - **No names or emails reach the model.** Stakeholders are sent as "Stakeholder 1 (employee)" and the names are put back locally. A cap table too large for one request is refused, not cut short.
 - **Failures are said.** With no model configured, or a model error, the code's findings are still returned with `ai_error` explaining why there are no notes.
 - **Writes are marked.** MCP tools that change the cap table carry write annotations, so AI clients ask the user before calling them. The CLI and web app act on the user's own commands.

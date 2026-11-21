@@ -315,6 +315,22 @@ def company_draft_rows(company_id: str, draft_id: str, body: dict):
     return _draft_json(_drafts(save))
 
 
+@app.post("/api/companies/{company_id}/agreements/propose")
+async def company_agreement_proposal(company_id: str, file: UploadFile = File(...), use_model: bool = Form(False)):
+    """The grant an agreement describes, field by field with the text it came from. Nothing is saved: the person adds
+    it to a draft. ``use_model`` also asks the configured model (known stakeholder names are replaced by labels)."""
+    from yoraito_captable import service
+    from yoraito_captable.agreements import propose
+    data = await file.read()
+    store = CapTableStore(source="web")
+    try:
+        return _json(propose(store, company_id, file.filename or "", data, use_model))
+    except service.CapTableError as error:
+        raise HTTPException(status_code=400, detail=str(error)) from None
+    finally:
+        store.close()
+
+
 @app.post("/api/companies/{company_id}/drafts/{draft_id}/check")
 def company_draft_check(company_id: str, draft_id: str):
     """Errors and warnings per row and the before and after impact. Nothing is saved."""
