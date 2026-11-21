@@ -396,6 +396,28 @@ async def company_ocf_import(company_id: str, file: UploadFile = File(...), comm
         store.close()
 
 
+# ---- compliance ----------------------------------------------------------------------------------------------------
+
+@app.get("/api/companies/{company_id}/compliance")
+def company_compliance(company_id: str, as_of_date: str = ""):
+    """ISO $100,000 limit, Rule 701, the 409A and last year's Form 3921 exercises."""
+    from yoraito_captable.compliance import tracker
+    _, records = _company_records(company_id)
+    return _json(tracker(records, _as_of(as_of_date)))
+
+
+@app.get("/api/companies/{company_id}/form3921/{year}.xlsx")
+def company_form_3921(company_id: str, year: int):
+    """The Form 3921 data for every ISO exercise in a calendar year."""
+    from fastapi.responses import Response
+    from yoraito_captable.compliance import form_3921_xlsx
+    company, records = _company_records(company_id)
+    safe = "".join(ch if ch.isalnum() or ch in "-_" else "-" for ch in company.name).strip("-") or "company"
+    return Response(content=form_3921_xlsx(records, company.name, year),
+                    media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                    headers={"Content-Disposition": f'attachment; filename="{safe}-form-3921-{year}.xlsx"'})
+
+
 @app.get("/api/health")
 def health():
     return {"status": "ok", "port": int(os.environ.get("YORAITO_PORT", DEFAULT_PORT))}

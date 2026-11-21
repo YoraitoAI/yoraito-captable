@@ -73,6 +73,21 @@ def dashboard(records: CompanyRecords, company_id: str, as_of: date) -> dict[str
     if health["required"]:
         tasks.append({"code": "required-fixes", "level": "required", "title": "Required health fixes",
                       "count": len(health["required"]), "action": "Fix", "href": "#/health"})
+    from .compliance import form_3921, iso_limit, rule_701
+    over = [row for row in iso_limit(records) if row["over"] and row["year"] >= as_of.year - 1]
+    if over:
+        tasks.append({"code": "iso-limit", "level": "attention", "title": "ISOs over the $100,000 yearly limit (the excess is NSO)",
+                      "count": len(over), "action": "Review", "href": "#/compliance"})
+    r701 = rule_701(records, as_of)
+    if r701["disclosure_required"] or r701["status"] == "check":
+        tasks.append({"code": "rule-701", "level": "required" if r701["disclosure_required"] else "attention",
+                      "title": "Rule 701: over $10,000,000 in 12 months, disclosure needed" if r701["disclosure_required"]
+                      else "Rule 701: check the 15% of total assets limit", "count": None, "action": "Review", "href": "#/compliance"})
+    exercises = form_3921(records, as_of.year - 1)
+    if exercises and as_of.month <= 3:
+        tasks.append({"code": "form-3921", "level": "required" if as_of.month == 1 else "attention",
+                      "title": f"Form 3921 for {as_of.year - 1} ISO exercises", "count": len(exercises), "action": "Get data",
+                      "href": "#/compliance"})
     for pool in ownership["pools"]:
         if pool["authorized"] and pool["available"] < pool["authorized"] * 0.1:
             tasks.append({"code": "pool-low", "level": "attention", "title": f"{pool['name']} has {max(pool['available'], 0):,} shares left",

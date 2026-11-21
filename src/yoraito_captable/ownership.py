@@ -236,9 +236,18 @@ def calculate_ownership(
         if quantity:
             holder["holdings"][label] = holder["holdings"].get(label, 0) + quantity
 
+    first_common = next((c.id for c in share_classes if c.type == ShareClassType.COMMON), None)
+
     def exercise_class(grant: EquityGrant) -> str:
+        """The class of the shares an exercised option or a settled RSU becomes: the plan's class, else the grant's own
+        class when it is stock, else the first common class."""
         plan = plan_by_id.get(grant.plan_id or "")
-        return plan.share_class_id if plan and plan.share_class_id else grant.share_class_id
+        if plan and plan.share_class_id:
+            return plan.share_class_id
+        own = class_by_id.get(grant.share_class_id)
+        if own is not None and own.type in (ShareClassType.COMMON, ShareClassType.PREFERRED) or first_common is None:
+            return grant.share_class_id
+        return first_common
 
     for grant in grants:
         holder = holders.get(grant.stakeholder_id)
@@ -275,7 +284,7 @@ def calculate_ownership(
             holder["vested"] += vested
             awards(holder, grant.plan_id, kept - vested, "RSUs")
             if vested:
-                stock(holder, grant.share_class_id, vested)
+                stock(holder, exercise_class(grant), vested)
 
     issuance_by_id = {i.id: i for i in issuances}
     for issuance_id, held in holdings.items():

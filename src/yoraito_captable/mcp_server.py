@@ -178,6 +178,16 @@ def captable_check_grants(company_id: str, rows: list[dict], plan_id: str = "") 
 
 
 @mcp.tool(annotations=READ)
+def captable_compliance(company_id: str, as_of_date: str = "") -> str:
+    """Compliance trackers from the cap table: ISOs over the $100,000 yearly limit (by person, year and grant), the
+    largest 12-month Rule 701 total against its limits, the 409A's age, and last year's ISO exercises for Form 3921."""
+    from datetime import date
+    from yoraito_captable.compliance import tracker
+    from yoraito_captable.vesting import parse_date
+    return json.dumps(tracker(_records(company_id), parse_date(as_of_date) if as_of_date else date.today()), indent=2, default=str)
+
+
+@mcp.tool(annotations=READ)
 def captable_list(what: str, company_id: str = "") -> str:
     """List records: what is companies, stakeholders, share-classes, grants, safes, notes, valuations, plans (with
     pool usage), rounds, issuances or transactions (all but companies need company_id)."""
