@@ -47,6 +47,14 @@ def _date(value: str, label: str, default_today: bool = True) -> str:
         raise CapTableError(f"{label} {value!r} is not a date; write dates as YYYY-MM-DD") from None
 
 
+def _is_date(value) -> bool:
+    try:
+        parse_date(str(value))
+        return True
+    except (TypeError, ValueError):
+        return False
+
+
 def _choice(enum: type, value: str, label: str):
     try:
         return enum((value or "").strip().lower())

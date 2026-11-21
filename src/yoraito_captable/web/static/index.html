@@ -156,6 +156,18 @@ details.add[open] > summary { margin-bottom: 14px; }
 .welcome h1 { font-size: 26px; letter-spacing: -0.02em; margin: 0 0 6px; }
 .vchart { width: 100%; height: 120px; display: block; }
 .vchart text { fill: var(--muted); font-size: 11px; }
+.grid td { padding: 4px 6px; }
+.grid input, .grid select { width: 100%; min-width: 92px; padding: 5px 6px; border: 1px solid var(--line-strong); border-radius: var(--radius); background: var(--surface); }
+.grid select[data-f="stakeholder_id"] { min-width: 170px; }
+.grid input.qty, .grid input.price { text-align: right; font-variant-numeric: tabular-nums; }
+.grid tr.msg td { padding: 0 8px 8px; border-bottom: 1px solid var(--line); font-size: 13px; }
+.grid tr.has-msg td { border-bottom: 0; }
+.grid .e { color: var(--required); display: block; }
+.grid .w { color: var(--attention); display: block; }
+.impact { display: grid; gap: 6px; }
+.impact div { display: flex; justify-content: space-between; gap: 12px; font-variant-numeric: tabular-nums; }
+.impact div span:first-child { color: var(--muted); }
+textarea { width: 100%; min-height: 110px; padding: 8px; border: 1px solid var(--line-strong); border-radius: var(--radius); background: var(--surface); font: 13px/1.4 var(--mono); }
 
 @media (max-width: 860px) {
   .shell { grid-template-columns: 1fr; }
@@ -178,6 +190,7 @@ details.add[open] > summary { margin-bottom: 14px; }
       <a href="#/dashboard" data-page="dashboard">Dashboard</a>
       <a href="#/captable" data-page="captable">Cap table</a>
       <a href="#/stakeholders" data-page="stakeholders">Stakeholders</a>
+      <a href="#/issue" data-page="issue">Issue equity</a>
       <a href="#/securities" data-page="securities">Securities</a>
       <a href="#/valuations" data-page="valuations">Valuations (409A)</a>
       <a href="#/health" data-page="health">Health checks <span class="count" id="health-count" hidden></span></a>
@@ -501,6 +514,90 @@ pages.securities = async (main, tab = "grants") => {
   }
 };
 
+pages.issue = async (main, draftId) => {
+  main.innerHTML = skeleton(4);
+  if (draftId) return draftEditor(main, draftId);
+  const [drafts, l] = await Promise.all([api(`/api/companies/${cid()}/drafts`), lists("plans")]);
+  main.innerHTML = `<p class="lead">Put grants in a draft, check them, look at what they do to the plan and to each holder, then issue them together. Nothing in a draft is on the cap table until it is issued.</p>`;
+  main.append(addPanel("Drafts", "New draft", [
+    { name: "name", label: "Name", placeholder: "Engineering hires, July" },
+    { name: "plan_id", label: "Equity plan", type: "select", options: opts(l.plans, p => `${p.name} (${n(p.available)} left)`) },
+  ], "Create draft", async v => { const d = await post(`/api/companies/${cid()}/drafts`, v); location.hash = `#/issue/${d.id}`; }));
+  const rows = drafts.map(d => `<tr class="link" data-href="#/issue/${encodeURIComponent(d.id)}"><td>${esc(d.name)}</td><td>${d.status === "issued" ? '<span class="badge ok">Issued</span>' : '<span class="badge neutral">In progress</span>'}</td><td class="n">${n(d.rows.length)}</td><td>${esc((l.plans.find(p => p.id === d.plan_id) || {}).name || "")}</td><td>${esc(String(d.updated_at).replace("T", " ").slice(0, 16))}</td></tr>`);
+  const panel = document.createElement("section"); panel.className = "panel"; panel.style.marginTop = "20px";
+  panel.innerHTML = table([{ label: "Draft" }, { label: "Status" }, { label: "Grants", n: 1 }, { label: "Plan" }, { label: "Last changed" }], rows, "<strong>No drafts yet</strong>Start one with New draft.");
+  main.append(panel);
+  panel.querySelectorAll("tr.link").forEach(tr => tr.onclick = () => location.hash = tr.dataset.href);
+};
+
+async function draftEditor(main, draftId) {
+  const [draft, l] = await Promise.all([api(`/api/companies/${cid()}/drafts/${encodeURIComponent(draftId)}`), lists("stakeholders", "share-classes", "plans", "valuations")]);
+  setTitle(draft.name);
+  const issued = draft.status === "issued";
+  const latest = [...l.valuations].sort((a, b) => a.date < b.date ? -1 : 1).pop();
+  const awardClasses = l["share-classes"].filter(c => c.type !== "preferred");
+  const blank = () => ({ grant_type: "iso", vesting: "4y1c", grant_date: state.asOf, exercise_price: latest ? latest.fmv_per_share : "", share_class_id: (awardClasses.find(c => c.type === "option") || awardClasses[0] || {}).id || "" });
+  let rows = draft.rows.length ? draft.rows.map(r => ({ ...r })) : [blank()];
+  let result = null;
+  const sel = (name, value, options) => `<select data-f="${name}" aria-label="${name}"${issued ? " disabled" : ""}><option value=""></option>${value && !options.some(o => String(o.value) === String(value)) ? `<option value="${esc(value)}" selected>${esc(value)} (not found)</option>` : ""}${options.map(o => `<option value="${esc(o.value)}"${String(o.value) === String(value ?? "") ? " selected" : ""}>${esc(o.label)}</option>`).join("")}</select>`;
+  const inp = (name, value, type = "text", cls = "") => `<input data-f="${name}" aria-label="${name}" type="${type}" class="${cls}" value="${esc(value ?? "")}"${type === "number" ? ' step="any" min="0"' : ""}${issued ? " disabled" : ""}>`;
+  const types = [["iso", "ISO"], ["nso", "NSO"], ["rsu", "RSU"], ["rsa", "RSA"], ["sar", "SAR"]].map(([value, label]) => ({ value, label }));
+  const vest = [["4y1c", "4y, 1y cliff"], ["4y", "4y, no cliff"], ["immediate", "Vested"]].map(([value, label]) => ({ value, label }));
+  const plan = l.plans.find(p => p.id === draft.plan_id);
+  main.innerHTML = `<p class="lead">${plan ? `Drawn from ${esc(plan.name)} (${n(plan.available)} available). ` : "Not drawn from a plan. "}${latest ? `Exercise prices default to the 409A of ${dateText(latest.date)} (${price(latest.fmv_per_share)}).` : "No 409A recorded: option grants need one."} <a href="#/issue">All drafts</a></p>
+    <div class="row spread" style="margin-bottom:12px">
+      <div class="row">${issued ? '<span class="badge ok">Issued</span>' : `<button class="btn" id="add">Add row</button><button class="btn" id="paste">Paste from a spreadsheet</button><button class="btn" id="save">Save</button>`}</div>
+      <div class="row">${issued ? "" : `<button class="btn" id="check">Check for errors</button><button class="btn primary" id="issue" disabled>Issue grants</button>`}</div>
+    </div>
+    <div class="panel" id="pastebox" hidden><div class="body"><label for="pastetext" class="muted" style="display:block;margin-bottom:6px">Paste rows with a header row (CSV or straight from Excel). Columns: Stakeholder, Class, Type, Quantity, Price, Grant date, Vesting, Board approval. Names are matched to stakeholders and classes.</label><textarea id="pastetext"></textarea><div class="row" style="margin-top:8px"><button class="btn primary" id="pasteok">Replace rows</button><button class="btn" id="pastecancel">Cancel</button></div></div></div>
+    <div class="stack" style="margin-top:12px"><section class="panel"><div class="tablewrap"><table class="grid"><thead><tr><th>Stakeholder <span class="req" style="color:var(--required)">*</span></th><th>Class <span style="color:var(--required)">*</span></th><th>Type</th><th class="n">Quantity <span style="color:var(--required)">*</span></th><th class="n">Exercise price</th><th>Grant date</th><th>Vesting</th><th>Board approval</th><th></th></tr></thead><tbody id="gridrows"></tbody></table></div></section>
+    <section class="panel" style="max-width:560px"><header><h2>Impact</h2></header><div class="body" id="impact"><span class="muted">Check the draft to see the plan, fully diluted shares and each holder before and after.</span></div></section></div>`;
+  const body = $("#gridrows", main);
+  const draw = () => {
+    body.innerHTML = rows.map((r, i) => {
+      const res = result && result.rows[i];
+      const msgs = res ? res.errors.map(e => `<span class="e">${esc(e)}</span>`).join("") + res.warnings.map(w => `<span class="w">${esc(w)}</span>`).join("") : "";
+      return `<tr data-i="${i}"${msgs ? ' class="has-msg"' : ""}><td>${sel("stakeholder_id", r.stakeholder_id, opts(l.stakeholders))}</td><td>${sel("share_class_id", r.share_class_id, opts(awardClasses))}</td><td>${sel("grant_type", r.grant_type || "iso", types)}</td><td>${inp("quantity", r.quantity, "number", "qty")}</td><td>${inp("exercise_price", r.exercise_price, "number", "price")}</td><td>${inp("grant_date", r.grant_date, "date")}</td><td>${sel("vesting", r.vesting || "4y1c", vest)}</td><td>${inp("board_approval_date", r.board_approval_date, "date")}</td><td>${issued ? (r.grant_id ? `<span class="mono">${esc(r.grant_id)}</span>` : "") : `<button class="btn small" data-del="${i}" aria-label="Remove row ${i + 1}">Remove</button>`}</td></tr>${msgs ? `<tr class="msg"><td colspan="9">Row ${i + 1}: ${msgs}</td></tr>` : ""}`;
+    }).join("");
+    body.querySelectorAll("[data-f]").forEach(el => el.onchange = () => {
+      const r = rows[+el.closest("tr").dataset.i]; const v = el.value;
+      if (v === "") delete r[el.dataset.f]; else r[el.dataset.f] = el.type === "number" ? Number(v) : v;
+      result = null; const b = $("#issue"); if (b) b.disabled = true;
+    });
+    body.querySelectorAll("[data-del]").forEach(b => b.onclick = () => { rows.splice(+b.dataset.del, 1); result = null; draw(); });
+  };
+  const showImpact = r => {
+    const im = r.impact, rowsOk = r.ok;
+    $("#impact").innerHTML = `<div class="impact"><p style="margin:0 0 8px">${rowsOk ? `<span class="badge ok">No errors</span>${r.warnings ? ` <span class="badge attention">${r.warnings} warning${r.warnings > 1 ? "s" : ""}</span>` : ""}` : `<span class="badge required">${r.errors} error${r.errors > 1 ? "s" : ""}</span>`}</p>
+      <div><span>Fully diluted</span><span>${n(im.fully_diluted_before)} &rarr; ${n(im.fully_diluted_after)}</span></div>
+      ${im.pools.map(p => `<div><span>${esc(p.name)} available</span><span>${n(p.available_before)} &rarr; ${n(p.available_after)}</span></div>`).join("")}
+      <hr style="border:0;border-top:1px solid var(--line);width:100%">
+      ${im.holders.slice(0, 8).map(h => `<div><span>${esc(h.name)}</span><span>${pct(h.percentage_before)} &rarr; ${pct(h.percentage_after)}</span></div>`).join("")}</div>`;
+  };
+  const save = async () => { const d = await post(`/api/companies/${cid()}/drafts/${encodeURIComponent(draftId)}/rows`, { rows }); rows = d.rows; return d; };
+  draw();
+  if (issued) return;
+  $("#add").onclick = () => { rows.push(blank()); result = null; draw(); };
+  $("#save").onclick = async () => { try { await save(); result = null; draw(); toast("Draft saved"); } catch (e) { toast(e.message); } };
+  $("#paste").onclick = () => { $("#pastebox").hidden = false; $("#pastetext").focus(); };
+  $("#pastecancel").onclick = () => { $("#pastebox").hidden = true; };
+  $("#pasteok").onclick = async () => {
+    try { const d = await post(`/api/companies/${cid()}/drafts/${encodeURIComponent(draftId)}/rows`, { csv: $("#pastetext").value }); rows = d.rows; result = null; $("#pastebox").hidden = true; draw(); toast(`${d.rows.length} rows loaded`); }
+    catch (e) { toast(e.message); }
+  };
+  $("#check").onclick = async e => {
+    e.target.disabled = true;
+    try { await save(); result = await post(`/api/companies/${cid()}/drafts/${encodeURIComponent(draftId)}/check`, {}); draw(); showImpact(result); $("#issue").disabled = !result.ok; $("#issue").textContent = `Issue ${rows.length} grant${rows.length > 1 ? "s" : ""}`; }
+    catch (err) { toast(err.message); } finally { e.target.disabled = false; }
+  };
+  $("#issue").onclick = async e => {
+    if (!confirm(`Issue ${rows.length} grant${rows.length > 1 ? "s" : ""}? They go on the cap table and the draft can no longer be changed.`)) return;
+    e.target.disabled = true;
+    try { const r = await post(`/api/companies/${cid()}/drafts/${encodeURIComponent(draftId)}/issue`, {}); toast(`Issued ${r.issued.length} grant${r.issued.length > 1 ? "s" : ""}`); render(); }
+    catch (err) { toast(err.message); e.target.disabled = false; }
+  };
+}
+
 pages.valuations = async main => {
   main.innerHTML = skeleton(4);
   const { valuations } = await lists("valuations");
@@ -588,7 +685,7 @@ pages.settings = async main => {
 };
 
 /* ---------- shell ---------- */
-const titles = { dashboard: "Dashboard", captable: "Cap table", stakeholders: "Stakeholders", securities: "Securities", valuations: "Valuations (409A)", health: "Health checks", activity: "Activity", settings: "Classes, plans and rounds" };
+const titles = { issue: "Issue equity", dashboard: "Dashboard", captable: "Cap table", stakeholders: "Stakeholders", securities: "Securities", valuations: "Valuations (409A)", health: "Health checks", activity: "Activity", settings: "Classes, plans and rounds" };
 function setTitle(text) { const h = $("#title"); if (h) h.textContent = text; document.title = `${text} · yoraito-captable`; }
 
 function welcome(main) {

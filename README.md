@@ -35,6 +35,12 @@ yoraito-captable cancel <grant_id> --date 2027-06-30            # everything lef
 yoraito-captable repurchase <issuance_or_rsa_grant_id> 1000000 --price 0.0001
 yoraito-captable transfer <issuance_id> <to_stakeholder_id> 500000 --date 2027-03-01
 
+# Issue grants in a draft: load a CSV (names or ids), check it (errors, warnings, before/after), issue all or none
+yoraito-captable draft create <company_id> "July hires" --plan <plan_id>
+yoraito-captable draft load <draft_id> grants.csv
+yoraito-captable draft check <draft_id>
+yoraito-captable draft issue <draft_id>
+
 # View ownership (on a date; --include-pool adds the available pool to fully diluted)
 yoraito-captable ownership <company_id>
 yoraito-captable ownership <company_id> --date 2027-01-01 --include-pool
@@ -90,9 +96,14 @@ yoraito-captable-mcp
   - **Stakeholder pages** with vesting, cost to exercise and transactions.
   - **Forms** for every record: grants, stock, SAFEs, notes, exercises, transfers, valuations, classes, plans and rounds. They go through the same checks as the CLI.
   - **Health checks** split into required and recommended.
+  - **Issue equity** in drafts:
+    - a grid you can paste a spreadsheet into;
+    - Check for errors, per row;
+    - an impact panel: plan available, fully diluted, and each holder's % before and after;
+    - Issue, which issues every grant or none.
   - **Change log.**
   - Light and dark themes, and nothing loaded from the internet.
-- **MCP server** — 20 tools for AI agents, including `captable_list` and `captable_record_transaction`; tools that change the cap table are marked as writes
+- **MCP server** — 21 tools for AI agents, including `captable_list`, `captable_record_transaction` and `captable_check_grants` (checks proposed grants and shows the impact without issuing them); tools that change the cap table are marked as writes
 - **CLI** — full command-line interface
 - **AI notes** (optional) — grant-size proposals, extra compliance and anomaly notes, scenario explanations
 - **BYOAI** — OpenAI, Anthropic, Ollama, any OpenAI-compatible endpoint

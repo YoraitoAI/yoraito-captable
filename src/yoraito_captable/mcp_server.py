@@ -162,6 +162,22 @@ def captable_record_transaction(kind: str, security_id: str, quantity: int = 0, 
 
 
 @mcp.tool(annotations=READ)
+def captable_check_grants(company_id: str, rows: list[dict], plan_id: str = "") -> str:
+    """Check proposed grants without issuing them: each row (stakeholder or stakeholder_id, share_class or
+    share_class_id, grant_type, quantity, exercise_price, grant_date, vesting, board_approval_date) gets its errors
+    and warnings, and the result shows the plan pool and each holder's fully diluted % before and after. Nothing is
+    saved; a person issues grants from a draft in the web app or the CLI."""
+    from yoraito_captable import drafts, service
+    store = CapTableStore(source="mcp")
+    try:
+        return json.dumps(drafts.check_rows(store, company_id, rows, plan_id), indent=2, default=str)
+    except service.CapTableError as error:
+        raise ValueError(str(error)) from None
+    finally:
+        store.close()
+
+
+@mcp.tool(annotations=READ)
 def captable_list(what: str, company_id: str = "") -> str:
     """List records: what is companies, stakeholders, share-classes, grants, safes, notes, valuations, plans (with
     pool usage), rounds, issuances or transactions (all but companies need company_id)."""
