@@ -222,6 +222,14 @@ def main(argv=None):
     tpl = sub.add_parser("import-template", help="Write the import workbook template")
     tpl.add_argument("file", nargs="?", default="cap-table-import-template.xlsx")
 
+    rm = sub.add_parser("round-model", help="Model a priced round: price, conversions, pool top-up, before and after")
+    rm.add_argument("company_id")
+    rm.add_argument("--investment", type=float, required=True)
+    rm.add_argument("--pre-money", type=float, required=True)
+    rm.add_argument("--pool", type=float, default=0.0, help="the pool as a % of the post-money shares")
+    rm.add_argument("--exit", type=float, default=0.0, help="also show the waterfall of an exit at this value after the round")
+    rm.add_argument("--date", default="")
+
     comp = sub.add_parser("compliance", help="ISO $100K limit, Rule 701, 409A and Form 3921 checks")
     comp.add_argument("company_id")
     comp.add_argument("--date", default="")
@@ -278,6 +286,9 @@ def main(argv=None):
     try:
         if args.cmd == "draft":
             _draft_command(args)
+            return
+        if args.cmd == "round-model":
+            _round_model_command(args)
             return
         if args.cmd in ("compliance", "form3921"):
             _compliance_command(args)
@@ -412,6 +423,30 @@ def main(argv=None):
 
     else:
         parser.print_help()
+
+
+def _round_model_command(args) -> None:
+    from .records import load_company
+    from .rounds import model_round, waterfall
+    store = CapTableStore(source="cli")
+    try:
+        records = load_company(store, args.company_id)
+    finally:
+        store.close()
+    r = model_round(records, args.investment, args.pre_money, args.pool, args.date)
+    print(f"Price per share ${r['price_per_share']:.6f}; post-money ${r['post_money']:,.0f}")
+    print(f"New money {r['new_money_shares']:,} shares; pool top-up {r['pool_top_up']:,} (pool {r['pool_after']:,}); "
+          f"post-money shares {r['post_money_shares']:,}")
+    for c in r["conversions"]:
+        print(f"  {c['kind'].upper()} {c['investor']}: ${c['amount']:,.2f} -> {c['shares']:,} shares at ${c['conversion_price'] or 0:.6f}")
+    print(f"  {'Holder':<28} {'Today':>12} {'%':>7} {'After':>12} {'%':>7}")
+    for h in r["holders"]:
+        print(f"  {h['name']:<28} {h['shares_today']:>12,} {h['percentage_today']:>6.2f}% {h['shares_after']:>12,} {h['percentage_after']:>6.2f}%")
+    if args.exit:
+        w = waterfall(records, args.exit, args.date, r)
+        print(f"Exit at ${args.exit:,.0f} after the round (price per common share ${w['price_per_common_share']:.4f}):")
+        for row in w["distribution"]:
+            print(f"  {row['name']:<36} ${row['proceeds']:>16,.2f}{'  converted' if row['converted'] else ''}")
 
 
 def _compliance_command(args) -> None:

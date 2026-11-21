@@ -188,6 +188,20 @@ def captable_compliance(company_id: str, as_of_date: str = "") -> str:
 
 
 @mcp.tool(annotations=READ)
+def captable_model_round(company_id: str, investment: float, pre_money: float, pool_percent: float = 0.0,
+                         exit_value: float = 0.0, as_of_date: str = "") -> str:
+    """Model a priced round on the live cap table: the price per share (SAFEs and notes converting at their cap or
+    discount, and the pool topped up to pool_percent of the post-money shares, all in the pre-money), the new shares,
+    each holder's fully diluted % before and after, and with exit_value the waterfall after the round. Nothing is saved."""
+    from yoraito_captable.rounds import model_round, waterfall
+    records = _records(company_id)
+    result = model_round(records, investment, pre_money, pool_percent, as_of_date)
+    if exit_value:
+        result["waterfall"] = waterfall(records, exit_value, as_of_date, result)
+    return json.dumps(result, indent=2, default=str)
+
+
+@mcp.tool(annotations=READ)
 def captable_list(what: str, company_id: str = "") -> str:
     """List records: what is companies, stakeholders, share-classes, grants, safes, notes, valuations, plans (with
     pool usage), rounds, issuances or transactions (all but companies need company_id)."""
