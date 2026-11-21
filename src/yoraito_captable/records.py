@@ -14,6 +14,7 @@ from typing import Any
 from .models import (
     SAFE, ConvertibleNote, EquityGrant, GrantStatus, GrantType, NoteStatus, SAFEStatus, SAFEType, ShareClass,
     ShareClassType, Stakeholder, StakeholderType, Valuation, VestingSchedule, VestingType,
+    EquityPlan, FinancingRound, StockIssuance, Transaction, TransactionKind,
 )
 from .storage import CapTableStore
 
@@ -24,6 +25,7 @@ _ENUMS: dict[type, dict[str, type]] = {
     SAFE: {"type": SAFEType, "status": SAFEStatus},
     ConvertibleNote: {"status": NoteStatus},
     VestingSchedule: {"type": VestingType},
+    Transaction: {"kind": TransactionKind},
 }
 
 
@@ -54,6 +56,10 @@ class CompanyRecords:
     notes: list[ConvertibleNote] = field(default_factory=list)
     valuations: list[Valuation] = field(default_factory=list)
     vesting_schedules: dict[str, VestingSchedule] = field(default_factory=dict)
+    plans: list[EquityPlan] = field(default_factory=list)
+    rounds: list[FinancingRound] = field(default_factory=list)
+    issuances: list[StockIssuance] = field(default_factory=list)
+    transactions: list[Transaction] = field(default_factory=list)
 
 
 def load_company(store: CapTableStore, company_id: str) -> CompanyRecords:
@@ -69,7 +75,23 @@ def load_company(store: CapTableStore, company_id: str) -> CompanyRecords:
         notes=[to_record(ConvertibleNote, row) for row in store.get_notes(company_id)],
         valuations=[to_record(Valuation, row) for row in store.get_valuations(company_id)],
         vesting_schedules=schedules,
+        plans=[to_record(EquityPlan, row) for row in store.get_plans(company_id)],
+        rounds=[to_record(FinancingRound, row) for row in store.get_rounds(company_id)],
+        issuances=[to_record(StockIssuance, row) for row in store.get_issuances(company_id)],
+        transactions=[to_record(Transaction, row) for row in store.get_transactions(company_id)],
     )
+
+
+def ownership_of(records: CompanyRecords, company_id: str, as_of_date: str = "", fully_diluted: bool = True,
+                 round_price_per_share: float | None = None, include_unallocated_pool: bool = False) -> dict:
+    """Ownership from everything recorded for a company: grants, issuances, transactions, plans, SAFEs and notes."""
+    from .ownership import calculate_ownership
+
+    return calculate_ownership(company_id, records.stakeholders, records.share_classes, records.grants,
+                               records.vesting_schedules, records.safes, records.notes, records.valuations,
+                               as_of_date, fully_diluted, round_price_per_share, issuances=records.issuances,
+                               transactions=records.transactions, plans=records.plans,
+                               include_unallocated_pool=include_unallocated_pool)
 
 
 def vesting_preset(name: str, cliff_months: int = 12, vesting_months: int = 48) -> VestingSchedule | None:
@@ -97,7 +119,8 @@ def scenario_holders(records: CompanyRecords, as_of_date: str = "") -> tuple[lis
     from .ownership import calculate_ownership
 
     result = calculate_ownership("", records.stakeholders, records.share_classes, records.grants, records.vesting_schedules,
-                                 records.safes, records.notes, [], as_of_date, True)
+                                 records.safes, records.notes, [], as_of_date, True, issuances=records.issuances,
+                                 transactions=records.transactions, plans=records.plans)
     holders = [Shareholder(row["name"], row["shares"], row["type"]) for row in result["stakeholders"] if row["shares"]]
     return holders, result["total_fully_diluted"]
 
@@ -106,4 +129,5 @@ def waterfall_holders(records: CompanyRecords, as_of_date: str = "") -> list:
     from .ownership import exit_holders
 
     return exit_holders(records.stakeholders, records.share_classes, records.grants, records.vesting_schedules,
-                        records.safes, records.notes, as_of_date)
+                        records.safes, records.notes, as_of_date, issuances=records.issuances,
+                        transactions=records.transactions)

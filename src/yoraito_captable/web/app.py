@@ -54,16 +54,15 @@ def create_company(name: str = Form(...), incorporation_date: str = Form(""), ju
 
 
 @app.get("/api/ownership/{company_id}")
-def get_ownership(company_id: str, as_of_date: str = "", fully_diluted: bool = True):
+def get_ownership(company_id: str, as_of_date: str = "", fully_diluted: bool = True, include_unallocated_pool: bool = False):
     from yoraito_captable.records import load_company
     store = CapTableStore(source="web")
     try:
         records = load_company(store, company_id)
     finally:
         store.close()
-    result = calculate_ownership(company_id, records.stakeholders, records.share_classes, records.grants,
-                                 records.vesting_schedules, records.safes, records.notes, records.valuations,
-                                 as_of_date, fully_diluted)
+    from yoraito_captable.records import ownership_of
+    result = ownership_of(records, company_id, as_of_date, fully_diluted, None, include_unallocated_pool)
     return JSONResponse(content=json.loads(json.dumps(result, default=str)))
 
 

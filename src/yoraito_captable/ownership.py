@@ -16,6 +16,16 @@ and is far below any round price, so converting at it overstates the investor ma
 * no cap and no round price: it cannot convert yet; it is listed in ``convertibles`` with no shares.
 
 A note converts its principal plus simple interest from its issue date to the as-of date.
+
+As of a date: grants and stock issued after it are left out, and only the transactions on or before it count.
+
+* **exercise** turns options into issued shares;
+* **cancel** and **expire** remove what is left of a grant (vesting stops there), or cancel issued shares;
+* **repurchase** removes issued shares (restricted stock or an issuance);
+* **transfer** moves issued shares to another stakeholder.
+
+An equity plan's pool: granted from the plan, less what was cancelled, expired or repurchased (which returns to the
+pool), against the authorized shares. ``include_unallocated_pool`` adds what is left to the fully diluted total.
 """
 
 from __future__ import annotations
@@ -24,13 +34,63 @@ from datetime import date
 from typing import Any
 
 from .models import (
-    SAFE, ConvertibleNote, EquityGrant, GrantStatus, GrantType, NoteStatus, SAFEStatus, SAFEType, ShareClass,
-    ShareClassType, Stakeholder, Valuation,
+    SAFE, ConvertibleNote, EquityGrant, EquityPlan, GrantStatus, GrantType, NoteStatus, SAFEStatus, SAFEType, ShareClass,
+    ShareClassType, Stakeholder, StockIssuance, Transaction, TransactionKind, Valuation,
 )
 from .vesting import calculate_vested, parse_date
 
 OPTIONS = (GrantType.ISO, GrantType.NSO, GrantType.SAR)
 UNITS = (GrantType.RSU,)
+
+
+def _on_or_before(value: str, as_of: date) -> bool:
+    """True when ``value`` is empty (no date recorded) or not after ``as_of``."""
+    return not value or parse_date(value) <= as_of
+
+
+def positions(grants: list[EquityGrant], issuances: list[StockIssuance], transactions: list[Transaction],
+              as_of: date) -> tuple[dict[str, dict[str, int]], dict[str, dict[str, int]]]:
+    """What the transactions up to ``as_of`` did.
+
+    Returns ``(moves, holdings)``: ``moves[grant_id]`` has the exercised, cancelled (cancel and expire) and
+    repurchased quantities of each grant; ``holdings[issuance_id]`` maps each stakeholder to the shares of that
+    issuance they hold. Issuances after ``as_of`` are left out."""
+    moves = {g.id: {"exercised": 0, "cancelled": 0, "repurchased": 0} for g in grants}
+    by_id = {i.id: i for i in issuances}
+    holdings = {i.id: {i.stakeholder_id: i.quantity} for i in issuances if _on_or_before(i.issue_date, as_of)}
+    ordered = sorted((t for t in transactions if _on_or_before(t.date, as_of)), key=lambda t: (t.date or "", t.created_at or ""))
+    for t in ordered:
+        if t.security_id in moves:
+            move = moves[t.security_id]
+            if t.kind == TransactionKind.EXERCISE:
+                move["exercised"] += t.quantity
+            elif t.kind in (TransactionKind.CANCEL, TransactionKind.EXPIRE):
+                move["cancelled"] += t.quantity
+            elif t.kind == TransactionKind.REPURCHASE:
+                move["repurchased"] += t.quantity
+        elif t.security_id in holdings:
+            held = holdings[t.security_id]
+            source = t.from_stakeholder_id or by_id[t.security_id].stakeholder_id
+            held[source] = held.get(source, 0) - t.quantity
+            if t.kind == TransactionKind.TRANSFER and t.to_stakeholder_id:
+                held[t.to_stakeholder_id] = held.get(t.to_stakeholder_id, 0) + t.quantity
+    return moves, holdings
+
+
+def pool_usage(plans: list[EquityPlan], grants: list[EquityGrant], moves: dict[str, dict[str, int]], as_of: date) -> list[dict]:
+    """Each plan's authorized shares, what is granted and outstanding, exercised, returned, and available."""
+    out = []
+    for plan in plans:
+        drawn = [g for g in grants if g.plan_id == plan.id and _on_or_before(g.grant_date, as_of)
+                 and g.status != GrantStatus.CANCELLED]
+        granted = sum(g.quantity for g in drawn)
+        returned = sum(moves.get(g.id, {}).get("cancelled", 0) + moves.get(g.id, {}).get("repurchased", 0) for g in drawn)
+        exercised = sum(moves.get(g.id, {}).get("exercised", 0) for g in drawn)
+        used = granted - returned
+        out.append({"plan_id": plan.id, "name": plan.name, "authorized": plan.authorized_shares, "granted": granted,
+                    "exercised": exercised, "returned": returned, "outstanding": used - exercised,
+                    "available": plan.authorized_shares - used})
+    return out
 
 
 def note_amount(note: ConvertibleNote, as_of: date) -> tuple[float, str | None]:
@@ -107,15 +167,23 @@ def calculate_ownership(
     as_of_date: str = "",
     fully_diluted: bool = True,
     round_price_per_share: float | None = None,
+    *,
+    issuances: list[StockIssuance] | None = None,
+    transactions: list[Transaction] | None = None,
+    plans: list[EquityPlan] | None = None,
+    include_unallocated_pool: bool = False,
 ) -> dict:
     """Ownership on ``as_of_date`` (YYYY-MM-DD; empty means today), on a fully diluted or issued basis.
 
     ``valuations`` is accepted for compatibility and not used: a 409A value is not a conversion price.
     """
     vesting_schedules = vesting_schedules or {}
+    issuances = issuances or []
     as_of = parse_date(as_of_date) if as_of_date else date.today()
     ratios = {c.id: c.conversion_ratio for c in share_classes if c.type == ShareClassType.PREFERRED and c.conversion_ratio not in (None, 1, 1.0)}
     holders = {s.id: {"issued": 0, "options": 0, "units": 0, "convertible": 0, "vested": 0, "conversion": 0} for s in stakeholders}
+    grants = [g for g in grants if _on_or_before(g.grant_date, as_of)]
+    moves, holdings = positions(grants, issuances, transactions or [], as_of)
 
     for grant in grants:
         holder = holders.get(grant.stakeholder_id)
@@ -127,23 +195,40 @@ def calculate_ownership(
             holder["issued"] += grant.quantity  # exercised options are outstanding shares
             holder["vested"] += grant.quantity
             continue
+        move = moves[grant.id]
+        kept = grant.quantity - move["cancelled"] - move["repurchased"]  # vesting stops at what was cancelled
         schedule = vesting_schedules.get(grant.vesting_schedule_id) if grant.vesting_schedule_id else None
-        vested = calculate_vested(grant, schedule, as_of.isoformat()).vested
+        vested = min(calculate_vested(grant, schedule, as_of.isoformat()).vested, max(kept, 0))
         if grant.grant_type == GrantType.RSA:
-            holder["issued"] += grant.quantity
+            holder["issued"] += kept
             holder["vested"] += vested
             if grant.share_class_id in ratios:
                 # Fully diluted counts preferred as the common it converts into.
-                holder["conversion"] += round(grant.quantity * ratios[grant.share_class_id]) - grant.quantity
+                holder["conversion"] += round(kept * ratios[grant.share_class_id]) - kept
         elif grant.grant_type in OPTIONS:
-            holder["options"] += grant.quantity
+            holder["options"] += kept - move["exercised"]
+            holder["issued"] += move["exercised"]  # exercised options are outstanding shares
             holder["vested"] += vested
         elif grant.grant_type in UNITS:
             holder["issued"] += vested          # settled when they vest
-            holder["units"] += grant.quantity - vested
+            holder["units"] += kept - vested
             holder["vested"] += vested
 
-    base = sum(h["issued"] + h["conversion"] + h["options"] + h["units"] for h in holders.values())
+    issuance_by_id = {i.id: i for i in issuances}
+    for issuance_id, held in holdings.items():
+        share_class_id = issuance_by_id[issuance_id].share_class_id
+        for stakeholder_id, quantity in held.items():
+            holder = holders.get(stakeholder_id)
+            if holder is None or quantity <= 0:
+                continue
+            holder["issued"] += quantity
+            holder["vested"] += quantity  # stock issued outright is not subject to vesting
+            if share_class_id in ratios:
+                holder["conversion"] += round(quantity * ratios[share_class_id]) - quantity
+
+    pools = pool_usage(plans or [], grants, moves, as_of)
+    unallocated = sum(max(pool["available"], 0) for pool in pools) if include_unallocated_pool else 0
+    base = sum(h["issued"] + h["conversion"] + h["options"] + h["units"] for h in holders.values()) + unallocated
     convertibles = convert(safes or [], notes or [], base, as_of, round_price_per_share)
     for entry in convertibles:
         if entry["investor_id"] in holders:
@@ -153,7 +238,7 @@ def calculate_ownership(
         return h["issued"] + (h["conversion"] + h["options"] + h["units"] + h["convertible"] if fully_diluted else 0)
 
     total_issued = sum(h["issued"] for h in holders.values())
-    total_fully_diluted = sum(h["issued"] + h["conversion"] + h["options"] + h["units"] + h["convertible"] for h in holders.values())
+    total_fully_diluted = sum(h["issued"] + h["conversion"] + h["options"] + h["units"] + h["convertible"] for h in holders.values()) + unallocated
     total = total_fully_diluted if fully_diluted else total_issued
     rows = []
     for s in stakeholders:
@@ -167,6 +252,14 @@ def calculate_ownership(
             "percentage": round(held / total * 100, 2) if total else 0.0,
             "vested_percentage": round(h["vested"] / total * 100, 2) if total else 0.0,
         })
+    if include_unallocated_pool and fully_diluted:
+        for pool in pools:
+            available = max(pool["available"], 0)
+            if available:
+                rows.append({"id": f"pool:{pool['plan_id']}", "name": f"Available pool ({pool['name']})", "type": "pool",
+                             "issued": 0, "options": 0, "unvested_units": 0, "as_converted": 0, "preferred_conversion": 0,
+                             "shares": available, "vested": 0,
+                             "percentage": round(available / total * 100, 2) if total else 0.0, "vested_percentage": 0.0})
     rows.sort(key=lambda row: row["shares"], reverse=True)
     return {
         "company_id": company_id,
@@ -178,12 +271,15 @@ def calculate_ownership(
         "total_vested": sum(h["vested"] for h in holders.values()),
         "stakeholders": rows,
         "convertibles": convertibles,
+        "pools": pools,
+        "include_unallocated_pool": include_unallocated_pool,
     }
 
 
 def exit_holders(stakeholders: list[Stakeholder], share_classes: list[ShareClass], grants: list[EquityGrant],
                  vesting_schedules: dict[str, Any] | None = None, safes: list[SAFE] | None = None,
-                 notes: list[ConvertibleNote] | None = None, as_of_date: str = "") -> list:
+                 notes: list[ConvertibleNote] | None = None, as_of_date: str = "", *,
+                 issuances: list[StockIssuance] | None = None, transactions: list[Transaction] | None = None) -> list:
     """The holders of an exit waterfall: preferred stock with its preference (shares x issue price x multiple),
     common stock (restricted stock, exercised options, vested RSUs), outstanding options with their exercise price,
     and SAFEs and notes as preferred holders of their as-converted shares with a 1x preference of their amount."""
@@ -195,25 +291,42 @@ def exit_holders(stakeholders: list[Stakeholder], share_classes: list[ShareClass
     common: dict[str, int] = {}
     preferred: dict[str, tuple[int, float]] = {}
     options: dict[tuple[str, float], int] = {}
+    issuances = issuances or []
+    grants = [g for g in grants if _on_or_before(g.grant_date, as_of)]
+    moves, holdings = positions(grants, issuances, transactions or [], as_of)
+
+    def add_stock(stakeholder_id: str, cls: ShareClass | None, quantity: int, price: float = 0.0) -> None:
+        if cls is not None and cls.type == ShareClassType.PREFERRED:
+            # The preference is on the shares held; converting gives shares x conversion_ratio of common.
+            held, pref = preferred.get(stakeholder_id, (0, 0.0))
+            converted = round(quantity * (cls.conversion_ratio or 1.0))
+            preferred[stakeholder_id] = (held + converted, pref + quantity * (cls.issue_price or price) * cls.liquidation_pref)
+        else:
+            common[stakeholder_id] = common.get(stakeholder_id, 0) + quantity
+
     for grant in grants:
         if grant.stakeholder_id not in names or grant.status in (GrantStatus.CANCELLED, GrantStatus.EXPIRED) or grant.grant_type == GrantType.CBU:
             continue
         cls = classes.get(grant.share_class_id)
+        move = moves[grant.id]
+        kept = grant.quantity - move["cancelled"] - move["repurchased"]
         if grant.grant_type in OPTIONS and grant.status != GrantStatus.EXERCISED:
             key = (grant.stakeholder_id, grant.exercise_price)
-            options[key] = options.get(key, 0) + grant.quantity
+            options[key] = options.get(key, 0) + kept - move["exercised"]
+            if move["exercised"]:
+                common[grant.stakeholder_id] = common.get(grant.stakeholder_id, 0) + move["exercised"]
             continue
-        quantity = grant.quantity
+        quantity = grant.quantity if grant.status == GrantStatus.EXERCISED else kept
         if grant.grant_type in UNITS and grant.status != GrantStatus.EXERCISED:
             schedule = (vesting_schedules or {}).get(grant.vesting_schedule_id) if grant.vesting_schedule_id else None
-            quantity = calculate_vested(grant, schedule, as_of.isoformat()).vested
-        if cls is not None and cls.type == ShareClassType.PREFERRED:
-            # The preference is on the shares held; converting gives shares x conversion_ratio of common.
-            held, pref = preferred.get(grant.stakeholder_id, (0, 0.0))
-            converted = round(quantity * (cls.conversion_ratio or 1.0))
-            preferred[grant.stakeholder_id] = (held + converted, pref + quantity * cls.issue_price * cls.liquidation_pref)
-        else:
-            common[grant.stakeholder_id] = common.get(grant.stakeholder_id, 0) + quantity
+            quantity = min(calculate_vested(grant, schedule, as_of.isoformat()).vested, kept)
+        add_stock(grant.stakeholder_id, cls, quantity)
+    issuance_by_id = {i.id: i for i in issuances}
+    for issuance_id, held in holdings.items():
+        issuance = issuance_by_id[issuance_id]
+        for stakeholder_id, quantity in held.items():
+            if stakeholder_id in names and quantity > 0:
+                add_stock(stakeholder_id, classes.get(issuance.share_class_id), quantity, issuance.price_per_share)
     holders = [Shareholder(names[sid], shares, "common") for sid, shares in common.items() if shares]
     holders += [Shareholder(names[sid], shares, "preferred", preference=pref) for sid, (shares, pref) in preferred.items() if shares]
     holders += [Shareholder(f"{names[sid]} (options at {price:g})", shares, "option", exercise_price=price) for (sid, price), shares in options.items() if shares]

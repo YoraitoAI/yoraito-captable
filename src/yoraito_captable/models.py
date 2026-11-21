@@ -66,6 +66,14 @@ class NoteStatus(str, Enum):
     REPAID = "repaid"
 
 
+class TransactionKind(str, Enum):
+    EXERCISE = "exercise"        # options become shares at the exercise price
+    CANCEL = "cancel"            # grant or issued shares cancelled; plan shares return to the pool
+    EXPIRE = "expire"            # unexercised options lapse; plan shares return to the pool
+    REPURCHASE = "repurchase"    # the company buys back issued shares
+    TRANSFER = "transfer"        # issued shares move to another stakeholder
+
+
 @dataclass
 class Company:
     id: str
@@ -130,6 +138,7 @@ class EquityGrant:
     board_approval_date: str = ""
     election_83b: bool = False
     created_at: str = ""
+    plan_id: str | None = None     # the equity plan (option pool) the grant is drawn from
 
 
 @dataclass
@@ -161,6 +170,67 @@ class ConvertibleNote:
     conversion_discount: float | None = None
     status: NoteStatus = NoteStatus.OUTSTANDING
     source_document: str = ""
+    created_at: str = ""
+
+
+@dataclass
+class EquityPlan:
+    """An equity incentive plan: the option pool grants are drawn from."""
+    id: str
+    company_id: str
+    name: str
+    authorized_shares: int = 0
+    share_class_id: str = ""       # the class issued when options are exercised (usually Common)
+    board_approval_date: str = ""
+    created_at: str = ""
+
+
+@dataclass
+class FinancingRound:
+    """A priced round that groups the stock issued in it."""
+    id: str
+    company_id: str
+    name: str
+    close_date: str = ""
+    price_per_share: float = 0.0
+    pre_money: float = 0.0
+    share_class_id: str = ""
+    created_at: str = ""
+
+
+@dataclass
+class StockIssuance:
+    """Shares issued outright (founder stock, a round's preferred), with the price paid and the certificate."""
+    id: str
+    company_id: str
+    stakeholder_id: str
+    share_class_id: str
+    quantity: int = 0
+    price_per_share: float = 0.0
+    issue_date: str = ""
+    certificate: str = ""
+    round_id: str = ""
+    board_approval_date: str = ""
+    created_at: str = ""
+
+
+@dataclass
+class Transaction:
+    """A change to a grant or an issuance on a date: exercise, cancel, expire, repurchase or transfer.
+
+    ``security_id`` is a grant id (exercise, cancel, expire, repurchase of restricted stock) or an issuance id
+    (cancel, repurchase, transfer). Transfers and repurchases of an issuance take the shares from
+    ``from_stakeholder_id`` (the original holder when empty)."""
+    id: str
+    company_id: str
+    kind: TransactionKind
+    security_id: str
+    quantity: int = 0
+    date: str = ""
+    price_per_share: float = 0.0
+    from_stakeholder_id: str = ""
+    to_stakeholder_id: str = ""
+    note: str = ""
     created_at: str = ""
 
 

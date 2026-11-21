@@ -62,13 +62,16 @@ def captable_add_share_class(company_id: str, name: str, type: str = "common", p
 def captable_issue_grant(company_id: str, stakeholder_id: str, share_class_id: str, quantity: int,
                          grant_type: str = "iso", grant_date: str = "", exercise_price: float = 0.0,
                          vesting: str = "4y1c", cliff_months: int = 12, vesting_months: int = 48,
-                         vesting_start: str = "", board_approval_date: str = "", expiration_date: str = "") -> str:
+                         vesting_start: str = "", board_approval_date: str = "", expiration_date: str = "",
+                         plan_id: str = "") -> str:
     """Issue an equity grant. vesting: "4y1c" (monthly over vesting_months after a cliff_months cliff),
     "4y" (monthly over vesting_months, no cliff), or "immediate"/"none" (fully vested when issued). The stakeholder and
-    share class must belong to the company."""
+    share class must belong to the company. plan_id draws the grant from an equity plan's pool, which must have
+    enough shares left."""
     grant = _write(lambda service, store: service.issue_grant(store, company_id, stakeholder_id, share_class_id, quantity,
                                                                 grant_type, grant_date, exercise_price, vesting, cliff_months,
-                                                                vesting_months, vesting_start, board_approval_date, expiration_date))
+                                                                vesting_months, vesting_start, board_approval_date, expiration_date,
+                                                                plan_id))
     return json.dumps({"id": grant.id, "quantity": grant.quantity, "type": grant.grant_type.value,
                        "vesting_schedule_id": grant.vesting_schedule_id}, indent=2)
 
@@ -99,10 +102,68 @@ def captable_track_valuation(company_id: str, fmv_per_share: float, date: str = 
     return json.dumps({"id": val.id, "fmv_per_share": val.fmv_per_share, "date": val.date}, indent=2)
 
 
+@mcp.tool(annotations=WRITE)
+def captable_add_plan(company_id: str, name: str, authorized_shares: int, share_class_id: str = "",
+                      board_approval_date: str = "") -> str:
+    """Add an equity plan (option pool) with its authorized shares. Grants given its id as plan_id draw from it."""
+    plan = _write(lambda service, store: service.add_plan(store, company_id, name, authorized_shares, share_class_id,
+                                                            board_approval_date))
+    return json.dumps({"id": plan.id, "name": plan.name, "authorized_shares": plan.authorized_shares}, indent=2)
+
+
+@mcp.tool(annotations=WRITE)
+def captable_add_round(company_id: str, name: str, close_date: str = "", price_per_share: float = 0.0,
+                       pre_money: float = 0.0, share_class_id: str = "") -> str:
+    """Add a priced financing round; issue its shares with captable_issue_shares and its round_id."""
+    round_ = _write(lambda service, store: service.add_round(store, company_id, name, close_date, price_per_share, pre_money,
+                                                               share_class_id))
+    return json.dumps({"id": round_.id, "name": round_.name, "close_date": round_.close_date}, indent=2)
+
+
+@mcp.tool(annotations=WRITE)
+def captable_issue_shares(company_id: str, stakeholder_id: str, share_class_id: str, quantity: int,
+                          price_per_share: float = 0.0, issue_date: str = "", certificate: str = "", round_id: str = "",
+                          board_approval_date: str = "") -> str:
+    """Issue stock outright (founder common, a round's preferred) with the price paid and certificate number. In a
+    round, the price and date default to the round's."""
+    issuance = _write(lambda service, store: service.issue_shares(store, company_id, stakeholder_id, share_class_id, quantity,
+                                                                    price_per_share, issue_date, certificate, round_id,
+                                                                    board_approval_date))
+    return json.dumps({"id": issuance.id, "quantity": issuance.quantity, "price_per_share": issuance.price_per_share,
+                       "issue_date": issuance.issue_date}, indent=2)
+
+
+@mcp.tool(annotations=WRITE)
+def captable_record_transaction(kind: str, security_id: str, quantity: int = 0, date: str = "",
+                                price_per_share: float = 0.0, to_stakeholder_id: str = "", from_stakeholder_id: str = "",
+                                note: str = "") -> str:
+    """Record a change to a grant or stock issuance. kind: "exercise" (vested ISO/NSO options become shares),
+    "cancel" (what is left of a grant, or issued shares; quantity 0 means all), "expire" (unexercised options),
+    "repurchase" (restricted stock or issued shares, at price_per_share), "transfer" (issued shares to
+    to_stakeholder_id). Quantities are checked against what is vested or held on the date."""
+    kind = (kind or "").strip().lower()
+
+    def run(service, store):
+        if kind == "exercise":
+            return service.exercise(store, security_id, quantity, date, note)
+        if kind in ("cancel", "expire"):
+            return service.cancel(store, security_id, quantity, date, note, kind == "expire", from_stakeholder_id)
+        if kind == "repurchase":
+            return service.repurchase(store, security_id, quantity, price_per_share, date, from_stakeholder_id, note)
+        if kind == "transfer":
+            return service.transfer(store, security_id, to_stakeholder_id, quantity, date, price_per_share,
+                                    from_stakeholder_id, note)
+        raise service.CapTableError(f"kind must be exercise, cancel, expire, repurchase or transfer, not {kind!r}")
+
+    transaction = _write(run)
+    return json.dumps({"id": transaction.id, "kind": transaction.kind.value, "security_id": transaction.security_id,
+                       "quantity": transaction.quantity, "date": transaction.date}, indent=2)
+
+
 @mcp.tool(annotations=READ)
 def captable_list(what: str, company_id: str = "") -> str:
-    """List records: what is companies, stakeholders, share-classes, grants, safes, notes or valuations (all but
-    companies need company_id)."""
+    """List records: what is companies, stakeholders, share-classes, grants, safes, notes, valuations, plans (with
+    pool usage), rounds, issuances or transactions (all but companies need company_id)."""
     from yoraito_captable import service
     store = CapTableStore(source="mcp")
     try:
@@ -114,18 +175,19 @@ def captable_list(what: str, company_id: str = "") -> str:
 
 @mcp.tool(annotations=READ)
 def captable_ownership(company_id: str, as_of_date: str = "", fully_diluted: bool = True,
-                       round_price_per_share: float = 0.0) -> str:
-    """Ownership on a fully diluted or issued basis. SAFEs and notes convert at their cap (or, with
-    round_price_per_share, the lower of the cap price and the discounted round price)."""
+                       round_price_per_share: float = 0.0, include_unallocated_pool: bool = False) -> str:
+    """Ownership on a fully diluted or issued basis, on as_of_date (grants, issuances and transactions after it are
+    left out). SAFEs and notes convert at their cap (or, with round_price_per_share, the lower of the cap price and the
+    discounted round price). include_unallocated_pool adds each plan's unissued pool to the fully diluted total."""
     from yoraito_captable.records import load_company
     store = CapTableStore(source="mcp")
     try:
         records = load_company(store, company_id)
     finally:
         store.close()
-    result = calculate_ownership(company_id, records.stakeholders, records.share_classes, records.grants,
-                                 records.vesting_schedules, records.safes, records.notes, records.valuations,
-                                 as_of_date, fully_diluted, round_price_per_share or None)
+    from yoraito_captable.records import ownership_of
+    result = ownership_of(records, company_id, as_of_date, fully_diluted, round_price_per_share or None,
+                          include_unallocated_pool)
     return json.dumps(result, indent=2)
 
 

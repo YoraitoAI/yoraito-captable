@@ -15,7 +15,7 @@ import duckdb
 
 from .models import (
     Company, Stakeholder, ShareClass, EquityGrant, VestingSchedule,
-    SAFE, ConvertibleNote, Valuation, Scenario,
+    SAFE, ConvertibleNote, Valuation, Scenario, EquityPlan, FinancingRound, StockIssuance, Transaction,
 )
 
 
@@ -112,6 +112,37 @@ class CapTableStore:
         # Databases created before these columns existed.
         self.conn.execute("ALTER TABLE share_classes ADD COLUMN IF NOT EXISTS issue_price DOUBLE DEFAULT 0.0")
         self.conn.execute("ALTER TABLE convertible_notes ADD COLUMN IF NOT EXISTS issue_date VARCHAR DEFAULT ''")
+        self.conn.execute("ALTER TABLE equity_grants ADD COLUMN IF NOT EXISTS plan_id VARCHAR")
+        self.conn.execute("""
+            CREATE TABLE IF NOT EXISTS equity_plans (
+                id VARCHAR PRIMARY KEY, company_id VARCHAR NOT NULL, name VARCHAR NOT NULL,
+                authorized_shares BIGINT NOT NULL, share_class_id VARCHAR DEFAULT '',
+                board_approval_date VARCHAR DEFAULT '', created_at TIMESTAMP
+            )
+        """)
+        self.conn.execute("""
+            CREATE TABLE IF NOT EXISTS financing_rounds (
+                id VARCHAR PRIMARY KEY, company_id VARCHAR NOT NULL, name VARCHAR NOT NULL,
+                close_date VARCHAR DEFAULT '', price_per_share DOUBLE DEFAULT 0.0, pre_money DOUBLE DEFAULT 0.0,
+                share_class_id VARCHAR DEFAULT '', created_at TIMESTAMP
+            )
+        """)
+        self.conn.execute("""
+            CREATE TABLE IF NOT EXISTS stock_issuances (
+                id VARCHAR PRIMARY KEY, company_id VARCHAR NOT NULL, stakeholder_id VARCHAR NOT NULL,
+                share_class_id VARCHAR NOT NULL, quantity BIGINT NOT NULL, price_per_share DOUBLE DEFAULT 0.0,
+                issue_date VARCHAR NOT NULL, certificate VARCHAR DEFAULT '', round_id VARCHAR DEFAULT '',
+                board_approval_date VARCHAR DEFAULT '', created_at TIMESTAMP
+            )
+        """)
+        self.conn.execute("""
+            CREATE TABLE IF NOT EXISTS transactions (
+                id VARCHAR PRIMARY KEY, company_id VARCHAR NOT NULL, kind VARCHAR NOT NULL,
+                security_id VARCHAR NOT NULL, quantity BIGINT NOT NULL, date VARCHAR NOT NULL,
+                price_per_share DOUBLE DEFAULT 0.0, from_stakeholder_id VARCHAR DEFAULT '',
+                to_stakeholder_id VARCHAR DEFAULT '', note VARCHAR DEFAULT '', created_at TIMESTAMP
+            )
+        """)
         self.conn.execute("""
             CREATE TABLE IF NOT EXISTS valuations (
                 id VARCHAR PRIMARY KEY, company_id VARCHAR NOT NULL,
@@ -194,6 +225,7 @@ class CapTableStore:
               g.company_id, g.stakeholder_id, g.share_class_id, g.grant_type.value, g.quantity,
               g.grant_date, g.exercise_price, g.vesting_schedule_id, g.vesting_start, g.status.value,
               g.expiration_date, g.source_document, g.board_approval_date, g.election_83b])
+        self.conn.execute("UPDATE equity_grants SET plan_id = ? WHERE id = ?", [g.plan_id, g.id])
         self.record_change("saved", "grant", g.id, g.company_id, g)
 
     def save_safe(self, s: SAFE):
@@ -236,6 +268,51 @@ class CapTableStore:
               n.company_id, n.investor_id, n.principal, n.interest_rate, n.maturity_date, n.conversion_cap,
               n.conversion_discount, n.status.value, n.source_document, n.issue_date])
         self.record_change("saved", "note", n.id, n.company_id, n)
+
+    def _insert(self, table: str, record, entity: str) -> None:
+        """Insert or replace one record of the newer tables, whose columns are the dataclass fields."""
+        values = {key: (value.value if isinstance(value, Enum) else value) for key, value in asdict(record).items()}
+        if not values.get("created_at"):
+            values["created_at"] = None
+        columns = list(values)
+        updates = ", ".join(f"{col}=excluded.{col}" for col in columns if col not in ("id", "created_at"))
+        self.conn.execute(
+            f"INSERT INTO {table} ({', '.join(columns)}) VALUES ({', '.join('?' for _ in columns)}) "
+            f"ON CONFLICT (id) DO UPDATE SET {updates}", [values[col] for col in columns])
+        self.record_change("saved", entity, record.id, record.company_id, record)
+
+    def save_plan(self, plan: EquityPlan):
+        self._insert("equity_plans", plan, "plan")
+
+    def save_round(self, round_: FinancingRound):
+        self._insert("financing_rounds", round_, "round")
+
+    def save_issuance(self, issuance: StockIssuance):
+        self._insert("stock_issuances", issuance, "issuance")
+
+    def save_transaction(self, transaction: Transaction):
+        self._insert("transactions", transaction, "transaction")
+
+    def _rows(self, table: str, company_id: str | None, order: str = "created_at"):
+        if company_id:
+            rows = self.conn.execute(f"SELECT * FROM {table} WHERE company_id = ? ORDER BY {order}", [company_id]).fetchall()
+        else:
+            rows = self.conn.execute(f"SELECT * FROM {table} ORDER BY {order}").fetchall()
+        cols = [d[0] for d in self.conn.description]
+        return [dict(zip(cols, r)) for r in rows]
+
+    def get_plans(self, company_id: str = None):
+        return self._rows("equity_plans", company_id)
+
+    def get_rounds(self, company_id: str = None):
+        return self._rows("financing_rounds", company_id)
+
+    def get_issuances(self, company_id: str = None):
+        return self._rows("stock_issuances", company_id, "issue_date, created_at")
+
+    def get_transactions(self, company_id: str = None):
+        """In the order they happened: by date, then by when they were recorded."""
+        return self._rows("transactions", company_id, "date, created_at")
 
     def get_vesting_schedules(self, ids=None):
         if ids is None:
