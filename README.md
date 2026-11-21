@@ -38,6 +38,12 @@ yoraito-captable safe add <company_id> <investor_id> 100000 --cap 5000000 --disc
 # 409A Valuation
 yoraito-captable valuation add <company_id> 1.50 --date 2026-06-01 --provider "Valuation Co"
 
+# List and show what is recorded (every add prints the new id)
+yoraito-captable company list
+yoraito-captable stakeholder list <company_id>          # also share-class, grant, safe, note, valuation; --json for rows
+yoraito-captable company show <company_id>
+yoraito-captable grant show <grant_id> --date 2027-01-01
+
 # Web app
 yoraito-captable-web  # opens browser at localhost:17844
 
@@ -60,7 +66,7 @@ yoraito-captable-mcp
 - **Compliance and anomaly checks** — done by code: options without a current 409A or below FMV, ISOs to non-employees, missing board approvals, expired grants still active, SAFEs without terms
 - **DuckDB storage** — local, no database setup (`~/.yoraito/captable/data.duckdb`); one process writes at a time
 - **Web UI** — create companies, view ownership
-- **MCP server** — 14 tools for AI agents; tools that change the cap table are marked as writes
+- **MCP server** — 16 tools for AI agents, including `captable_list`; tools that change the cap table are marked as writes
 - **CLI** — full command-line interface
 - **AI notes** (optional) — grant-size proposals, extra compliance and anomaly notes, scenario explanations
 - **BYOAI** — OpenAI, Anthropic, Ollama, any OpenAI-compatible endpoint
@@ -87,6 +93,7 @@ export YORAITO_AI_BASE_URL=http://localhost:11434/v1
 - **No names or emails reach the model.** Stakeholders are sent as "Stakeholder 1 (employee)" and the names are put back locally. A cap table too large for one request is refused, not cut short.
 - **Failures are said.** With no model configured, or a model error, the code's findings are still returned with `ai_error` explaining why there are no notes.
 - **Writes are marked.** MCP tools that change the cap table carry write annotations, so AI clients ask the user before calling them. The CLI and web app act on the user's own commands.
+- **Writes are checked.** The CLI, MCP and the web app (company create, with more forms to come) refuse a grant, SAFE or note whose stakeholder or share class is not in the same company, a duplicate name (company, stakeholder or share class, ignoring case and spaces), a date not written as YYYY-MM-DD, and a quantity or amount of zero or less. The refusal says why.
 - **Writes are logged.** Every write is kept in a change log with what was written, when, and whether it came from the CLI, the web app or MCP (`yoraito-captable changes <company_id>`, `GET /api/changes/<company_id>`, MCP `captable_changes`).
 
 ## Open-Source Dependencies

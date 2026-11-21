@@ -52,6 +52,7 @@ def main(argv=None):
     sc_add.add_argument("--par-value", type=float, default=0.0001)
     sc_add.add_argument("--issue-price", type=float, default=0.0, help="preferred: original issue price per share")
     sc_add.add_argument("--liquidation-pref", type=float, default=1.0, help="preferred: liquidation preference multiple")
+    sc_add.add_argument("--conversion-ratio", type=float, default=1.0, help="preferred: common shares per preferred share on conversion")
 
     # grant
     g = sub.add_parser("grant", help="Manage equity grants")
@@ -69,6 +70,9 @@ def main(argv=None):
                               "immediate/none: fully vested when issued")
     g_issue.add_argument("--cliff", type=int, default=12)
     g_issue.add_argument("--months", type=int, default=48)
+    g_issue.add_argument("--vesting-start", default="", help="YYYY-MM-DD; defaults to the grant date")
+    g_issue.add_argument("--board-approval", default="", help="board approval date, YYYY-MM-DD")
+    g_issue.add_argument("--expires", default="", help="expiration date, YYYY-MM-DD")
 
     # safe
     safe = sub.add_parser("safe", help="Manage SAFEs")
@@ -143,83 +147,37 @@ def main(argv=None):
     ch.add_argument("company_id")
     ch.add_argument("--limit", type=int, default=50)
 
+    # list and show
+    for name, what in (("company", "companies"), ("stakeholder", "stakeholders"), ("share-class", "share-classes"),
+                       ("grant", "grants"), ("safe", "safes"), ("note", "notes"), ("valuation", "valuations")):
+        group = {"company": c_sub, "stakeholder": sh_sub, "share-class": sc_sub, "grant": g_sub, "safe": safe_sub,
+                 "note": note_sub, "valuation": val_sub}[name]
+        listing = group.add_parser("list", help=f"List {what}")
+        if name != "company":
+            listing.add_argument("company_id")
+        listing.add_argument("--json", action="store_true", help="print the rows as JSON")
+    c_show = c_sub.add_parser("show", help="Show a company and how many of each record it has")
+    c_show.add_argument("company_id")
+    g_show = g_sub.add_parser("show", help="Show one grant with its vesting today")
+    g_show.add_argument("grant_id")
+    g_show.add_argument("--date", default="")
+
     args = parser.parse_args(argv)
+    from . import service
+    try:
+        if _dispatch_write(args, service):
+            return
+        if getattr(args, "action", None) == "list":
+            _print_listing(args, service)
+            return
+        if getattr(args, "action", None) == "show":
+            _print_show(args, service)
+            return
+    except service.CapTableError as error:
+        print(f"Error: {error}", file=sys.stderr)
+        raise SystemExit(1) from None
 
-    import uuid
-    def gen_id():
-        return str(uuid.uuid4())[:8]
-
-    if args.cmd == "company" and args.action == "create":
-        store = CapTableStore(source="cli")
-        company = Company(id=gen_id(), name=args.name, incorporation_date=args.date, jurisdiction=args.jurisdiction, created_at=__import__("datetime").datetime.now().isoformat())
-        store.save_company(company)
-        store.close()
-        print(f"Created company: {company.name} (id: {company.id})")
-
-    elif args.cmd == "stakeholder" and args.action == "add":
-        store = CapTableStore(source="cli")
-        sh = Stakeholder(id=gen_id(), company_id=args.company_id, name=args.name, type=StakeholderType(args.type), email=args.email, created_at=__import__("datetime").datetime.now().isoformat())
-        store.save_stakeholder(sh)
-        store.close()
-        print(f"Added stakeholder: {sh.name} ({sh.type.value})")
-
-    elif args.cmd == "share-class" and args.action == "add":
-        store = CapTableStore(source="cli")
-        sc = ShareClass(id=gen_id(), company_id=args.company_id, name=args.name, type=ShareClassType(args.type), par_value=args.par_value,
-                        issue_price=args.issue_price, liquidation_pref=args.liquidation_pref, created_at=__import__("datetime").datetime.now().isoformat())
-        store.save_share_class(sc)
-        store.close()
-        print(f"Added share class: {sc.name} ({sc.type.value})")
-
-    elif args.cmd == "grant" and args.action == "issue":
-        store = CapTableStore(source="cli")
-        from .records import vesting_preset
-        vs = vesting_preset(args.vesting, args.cliff, args.months)
-        vesting_id = None
-        if vs is not None:
-            store.save_vesting_schedule(vs)
-            vesting_id = vs.id
-        grant = EquityGrant(id=gen_id(), company_id=args.company_id, stakeholder_id=args.stakeholder_id,
-                            share_class_id=args.share_class_id, grant_type=GrantType(args.type),
-                            quantity=args.quantity, grant_date=args.date or date.today().isoformat(),
-                            exercise_price=args.price, vesting_schedule_id=vesting_id,
-                            vesting_start=args.date or date.today().isoformat(),
-                            created_at=__import__("datetime").datetime.now().isoformat())
-        store.save_grant(grant)
-        store.close()
-        print(f"Issued grant: {grant.quantity} {grant.grant_type.value} to stakeholder {grant.stakeholder_id} (id: {grant.id})")
-
-    elif args.cmd == "safe" and args.action == "add":
-        store = CapTableStore(source="cli")
-        safe = SAFE(id=gen_id(), company_id=args.company_id, investor_id=args.investor_id,
-                    amount=args.amount, cap=args.cap, discount=args.discount,
-                    date=args.date or date.today().isoformat(), type=SAFEType(args.type),
-                    created_at=__import__("datetime").datetime.now().isoformat())
-        store.save_safe(safe)
-        store.close()
-        print(f"Added SAFE: ${safe.amount:,.2f} from {safe.investor_id} (id: {safe.id})")
-
-    elif args.cmd == "note" and args.action == "add":
-        from .models import ConvertibleNote
-        store = CapTableStore(source="cli")
-        note = ConvertibleNote(id=gen_id(), company_id=args.company_id, investor_id=args.investor_id, principal=args.principal,
-                               interest_rate=args.interest, issue_date=args.date or date.today().isoformat(),
-                               maturity_date=args.maturity, conversion_cap=args.cap, conversion_discount=args.discount,
-                               created_at=__import__("datetime").datetime.now().isoformat())
-        store.save_note(note)
-        store.close()
-        print(f"Added note: {note.principal:,.2f} from {note.investor_id} (id: {note.id})")
-
-    elif args.cmd == "valuation" and args.action == "add":
-        store = CapTableStore(source="cli")
-        val = Valuation(id=gen_id(), company_id=args.company_id, date=args.date or date.today().isoformat(),
-                        fmv_per_share=args.fmv, provider=args.provider, methodology=args.methodology,
-                        created_at=__import__("datetime").datetime.now().isoformat())
-        store.save_valuation(val)
-        store.close()
-        print(f"Added valuation: FMV ${val.fmv_per_share:.4f}/share (id: {val.id})")
-
-    elif args.cmd == "ownership":
+    if args.cmd == "ownership":
         store = CapTableStore(source="cli")
         company_id = args.company_id
         from .records import load_company
@@ -328,6 +286,104 @@ def main(argv=None):
 
     else:
         parser.print_help()
+
+
+def _dispatch_write(args, service) -> bool:
+    """Run a write command through service.py. Returns False when the command is not a write."""
+    writes = {
+        ("company", "create"): lambda store: service.create_company(store, args.name, args.date, args.jurisdiction),
+        ("stakeholder", "add"): lambda store: service.add_stakeholder(store, args.company_id, args.name, args.type, args.email),
+        ("share-class", "add"): lambda store: service.add_share_class(store, args.company_id, args.name, args.type, args.par_value,
+                                                                     args.issue_price, args.liquidation_pref, args.conversion_ratio),
+        ("grant", "issue"): lambda store: service.issue_grant(store, args.company_id, args.stakeholder_id, args.share_class_id,
+                                                             args.quantity, args.type, args.date, args.price, args.vesting,
+                                                             args.cliff, args.months, args.vesting_start, args.board_approval, args.expires),
+        ("safe", "add"): lambda store: service.add_safe(store, args.company_id, args.investor_id, args.amount, args.cap,
+                                                       args.discount, args.date, args.type),
+        ("note", "add"): lambda store: service.add_note(store, args.company_id, args.investor_id, args.principal, args.interest,
+                                                       args.date, args.maturity, args.cap, args.discount),
+        ("valuation", "add"): lambda store: service.add_valuation(store, args.company_id, args.fmv, args.date, args.provider,
+                                                                 args.methodology),
+    }
+    write = writes.get((args.cmd, getattr(args, "action", None)))
+    if write is None:
+        return False
+    store = CapTableStore(source="cli")
+    try:
+        record = write(store)
+    finally:
+        store.close()
+    messages = {
+        "company": lambda r: f"Created company: {r.name} (id: {r.id})",
+        "stakeholder": lambda r: f"Added stakeholder: {r.name} ({r.type.value}) (id: {r.id})",
+        "share-class": lambda r: f"Added share class: {r.name} ({r.type.value}) (id: {r.id})",
+        "grant": lambda r: f"Issued grant: {r.quantity} {r.grant_type.value} to stakeholder {r.stakeholder_id} (id: {r.id})",
+        "safe": lambda r: f"Added SAFE: ${r.amount:,.2f} from {r.investor_id} (id: {r.id})",
+        "note": lambda r: f"Added note: {r.principal:,.2f} from {r.investor_id} (id: {r.id})",
+        "valuation": lambda r: f"Added valuation: FMV ${r.fmv_per_share:.4f}/share (id: {r.id})",
+    }
+    print(messages[args.cmd](record))
+    return True
+
+
+_COLUMNS = {
+    "companies": ["id", "name", "incorporation_date", "jurisdiction"],
+    "stakeholders": ["id", "name", "type", "email"],
+    "share-classes": ["id", "name", "type", "issue_price", "liquidation_pref", "conversion_ratio"],
+    "grants": ["id", "stakeholder_id", "share_class_id", "grant_type", "quantity", "grant_date", "exercise_price", "status"],
+    "safes": ["id", "investor_id", "amount", "cap", "discount", "type", "date", "status"],
+    "notes": ["id", "investor_id", "principal", "interest_rate", "issue_date", "conversion_cap", "conversion_discount", "status"],
+    "valuations": ["id", "date", "fmv_per_share", "provider"],
+}
+
+
+def _print_listing(args, service) -> None:
+    what = {"company": "companies", "stakeholder": "stakeholders", "share-class": "share-classes", "grant": "grants",
+            "safe": "safes", "note": "notes", "valuation": "valuations"}[args.cmd]
+    store = CapTableStore(source="cli")
+    try:
+        rows = service.listing(store, what, getattr(args, "company_id", None))
+    finally:
+        store.close()
+    if args.json:
+        print(json.dumps(rows, indent=2, default=str))
+        return
+    if not rows:
+        print(f"No {what.replace('-', ' ')} yet.")
+        return
+    columns = _COLUMNS[what]
+    table = [[("" if row.get(col) is None else str(row.get(col))) for col in columns] for row in rows]
+    widths = [max(len(col), *(len(cells[i]) for cells in table)) for i, col in enumerate(columns)]
+    print("  " + "  ".join(col.ljust(widths[i]) for i, col in enumerate(columns)))
+    print("  " + "  ".join("-" * widths[i] for i in range(len(columns))))
+    for cells in table:
+        print("  " + "  ".join(cells[i].ljust(widths[i]) for i in range(len(columns))))
+
+
+def _print_show(args, service) -> None:
+    store = CapTableStore(source="cli")
+    try:
+        if args.cmd == "company":
+            company = service.get_company(store, args.company_id)
+            counts = {what: len(service.listing(store, what, company.id)) for what in
+                      ("stakeholders", "share-classes", "grants", "safes", "notes", "valuations")}
+            print(f"{company.name} (id: {company.id})")
+            print(f"  Incorporated: {company.incorporation_date or '-'}   Jurisdiction: {company.jurisdiction}")
+            for what, count in counts.items():
+                print(f"  {what.replace('-', ' ').capitalize():<15} {count}")
+            return
+        grant = service.get_grant(store, args.grant_id)
+        from .records import to_record
+        rows = store.get_vesting_schedules([grant.vesting_schedule_id]) if grant.vesting_schedule_id else []
+        schedule = to_record(VestingSchedule, rows[0]) if rows else None
+    finally:
+        store.close()
+    vested = calculate_vested(grant, schedule, args.date or date.today().isoformat())
+    print(f"Grant {grant.id}: {grant.quantity:,} {grant.grant_type.value} to stakeholder {grant.stakeholder_id}")
+    print(f"  Share class: {grant.share_class_id}   Status: {grant.status.value}")
+    print(f"  Granted: {grant.grant_date}   Vesting start: {grant.vesting_start or grant.grant_date}   Expires: {grant.expiration_date or '-'}")
+    print(f"  Exercise price: {grant.exercise_price:g}   Board approval: {grant.board_approval_date or 'not recorded'}")
+    print(f"  Vested on {vested.as_of_date}: {vested.vested:,} of {grant.quantity:,}")
 
 
 if __name__ == "__main__":
