@@ -570,9 +570,10 @@ async function draftEditor(main, draftId) {
   const plan = l.plans.find(p => p.id === draft.plan_id);
   main.innerHTML = `<p class="lead">${plan ? `Drawn from ${esc(plan.name)} (${n(plan.available)} available). ` : "Not drawn from a plan. "}${latest ? `Exercise prices default to the 409A of ${dateText(latest.date)} (${price(latest.fmv_per_share)}).` : "No 409A recorded: option grants need one."} <a href="#/issue">All drafts</a></p>
     <div class="row spread" style="margin-bottom:12px">
-      <div class="row">${issued ? '<span class="badge ok">Issued</span>' : `<button class="btn" id="add">Add row</button><button class="btn" id="paste">Paste from a spreadsheet</button><button class="btn" id="save">Save</button>`}</div>
+      <div class="row">${issued ? '<span class="badge ok">Issued</span>' : `<button class="btn" id="add">Add row</button><button class="btn" id="paste">Paste from a spreadsheet</button><button class="btn" id="upload">Upload agreement</button><button class="btn" id="save">Save</button>`}</div>
       <div class="row">${issued ? "" : `<button class="btn" id="check">Check for errors</button><button class="btn primary" id="issue" disabled>Issue grants</button>`}</div>
     </div>
+    <div class="panel" id="docbox" hidden style="margin-bottom:12px"><div class="body"><div class="row"><input id="docfile" type="file" accept=".docx,.pdf,.txt" aria-label="Grant agreement"><label class="row muted" style="gap:6px"><input type="checkbox" id="docai"> Also ask the configured model</label><button class="btn" id="docread">Read</button><button class="btn" id="docclose">Close</button></div><p class="muted" style="margin:8px 0 0;font-size:13px">Rules read the document on this computer. The model, if ticked, gets the text with the names of existing stakeholders replaced by labels; other names in it are sent as written, and with Ollama nothing leaves this computer. Every value shows the words it came from; nothing is issued until you issue the draft.</p><div id="docout"></div></div></div>
     <div class="panel" id="pastebox" hidden><div class="body"><label for="pastetext" class="muted" style="display:block;margin-bottom:6px">Paste rows with a header row (CSV or straight from Excel). Columns: Stakeholder, Class, Type, Quantity, Price, Grant date, Vesting, Board approval. Names are matched to stakeholders and classes.</label><textarea id="pastetext"></textarea><div class="row" style="margin-top:8px"><button class="btn primary" id="pasteok">Replace rows</button><button class="btn" id="pastecancel">Cancel</button></div></div></div>
     <div class="stack" style="margin-top:12px"><section class="panel"><div class="tablewrap"><table class="grid"><thead><tr><th>Stakeholder <span class="req" style="color:var(--required)">*</span></th><th>Class <span style="color:var(--required)">*</span></th><th>Type</th><th class="n">Quantity <span style="color:var(--required)">*</span></th><th class="n">Exercise price</th><th>Grant date</th><th>Vesting</th><th>Board approval</th><th></th></tr></thead><tbody id="gridrows"></tbody></table></div></section>
     <section class="panel" style="max-width:560px"><header><h2>Impact</h2></header><div class="body" id="impact"><span class="muted">Check the draft to see the plan, fully diluted shares and each holder before and after.</span></div></section></div>`;
@@ -604,6 +605,23 @@ async function draftEditor(main, draftId) {
   $("#add").onclick = () => { rows.push(blank()); result = null; draw(); };
   $("#save").onclick = async () => { try { await save(); result = null; draw(); toast("Draft saved"); } catch (e) { toast(e.message); } };
   $("#paste").onclick = () => { $("#pastebox").hidden = false; $("#pastetext").focus(); };
+  $("#upload").onclick = () => { $("#docbox").hidden = false; $("#docfile").focus(); };
+  $("#docclose").onclick = () => { $("#docbox").hidden = true; };
+  $("#docread").onclick = async () => {
+    const file = $("#docfile").files[0]; if (!file) { toast("Choose the agreement first"); return; }
+    const fd = new FormData(); fd.append("file", file); fd.append("use_model", $("#docai").checked ? "true" : "false");
+    try {
+      const p = await api(`/api/companies/${cid()}/agreements/propose`, { method: "POST", body: fd });
+      const labels = { stakeholder: "Stakeholder", grant_type: "Type", quantity: "Quantity", exercise_price: "Exercise price", grant_date: "Grant date", vesting: "Vesting", cliff_months: "Cliff months", vesting_months: "Vesting months", board_approval_date: "Board approval", expiration_date: "Expires" };
+      const fieldRows = Object.entries(p.fields).map(([k, f]) => `<tr><td>${esc(labels[k] || k)}</td><td><strong>${esc(f.value)}</strong></td><td>${f.by === "AI proposal" ? '<span class="badge attention">AI proposal</span>' : '<span class="badge neutral">Document</span>'}</td><td class="muted">"${esc(f.source)}"</td></tr>`);
+      $("#docout").innerHTML = `<div style="margin-top:12px">${table([{ label: "Field" }, { label: "Value" }, { label: "From" }, { label: "Words in the document" }], fieldRows, "Nothing found.")}</div>${[...p.notes, ...(p.model_error ? [p.model_error] : []), ...(p.missing.length ? [`Not found: ${p.missing.join(", ")}`] : [])].map(x => `<p class="muted" style="margin:6px 0 0">${esc(x)}</p>`).join("")}<div class="row" style="margin-top:10px"><button class="btn primary" id="docadd">Add to draft</button></div>`;
+      $("#docadd").onclick = () => {
+        const r = { ...blank(), ...p.row }; const name = r.stakeholder; delete r.stakeholder;
+        if (name) { const match = l.stakeholders.find(s => s.name.toLowerCase() === String(name).toLowerCase()); r.stakeholder_id = match ? match.id : name; }
+        rows.push(r); result = null; draw(); $("#docbox").hidden = true; toast("Added to the draft; check it, then save");
+      };
+    } catch (e) { $("#docout").innerHTML = `<div class="formerr" role="alert" style="margin-top:10px">${esc(e.message)}</div>`; }
+  };
   $("#pastecancel").onclick = () => { $("#pastebox").hidden = true; };
   $("#pasteok").onclick = async () => {
     try { const d = await post(`/api/companies/${cid()}/drafts/${encodeURIComponent(draftId)}/rows`, { csv: $("#pastetext").value }); rows = d.rows; result = null; $("#pastebox").hidden = true; draw(); toast(`${d.rows.length} rows loaded`); }
