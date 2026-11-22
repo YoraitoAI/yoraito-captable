@@ -13,7 +13,7 @@ from .models import (
     StakeholderType, ShareClassType, GrantType, SAFEType, VestingType, GrantStatus, SAFEStatus,
 )
 from .storage import CapTableStore
-from .vesting import calculate_vested
+from .vesting import calculate_vested, parse_date
 from .ownership import calculate_ownership
 from .dilution import calculate_dilution, DilutionScenario, waterfall_analysis
 
@@ -73,6 +73,7 @@ def main(argv=None):
     g_issue.add_argument("--vesting-start", default="", help="YYYY-MM-DD; defaults to the grant date")
     g_issue.add_argument("--board-approval", default="", help="board approval date, YYYY-MM-DD")
     g_issue.add_argument("--expires", default="", help="expiration date, YYYY-MM-DD")
+    g_issue.add_argument("--plan", default="", help="the equity plan (option pool) the grant is drawn from")
 
     # safe
     safe = sub.add_parser("safe", help="Manage SAFEs")
@@ -116,6 +117,7 @@ def main(argv=None):
     own.add_argument("--fully-diluted", action=argparse.BooleanOptionalAction, default=True,
                      help="count options, RSUs, SAFEs and notes (default); --no-fully-diluted counts issued shares only")
     own.add_argument("--round-price", type=float, default=None, help="price per share of a priced round, for SAFE and note discounts")
+    own.add_argument("--include-pool", action="store_true", help="add each plan's available pool to the fully diluted total")
 
     # scenario
     scn = sub.add_parser("scenario", help="Model dilution scenario")
@@ -147,11 +149,77 @@ def main(argv=None):
     ch.add_argument("company_id")
     ch.add_argument("--limit", type=int, default=50)
 
+    # equity plans (option pools), rounds, stock issuances
+    plan = sub.add_parser("plan", help="Equity plans: the option pool grants are drawn from")
+    plan_sub = plan.add_subparsers(dest="action")
+    plan_add = plan_sub.add_parser("add", help="Add an equity plan with its authorized shares")
+    plan_add.add_argument("company_id")
+    plan_add.add_argument("name")
+    plan_add.add_argument("authorized", type=int, help="shares authorized for the plan")
+    plan_add.add_argument("--share-class", default="", help="class issued on exercise (usually Common)")
+    plan_add.add_argument("--board-approval", default="", help="board approval date, YYYY-MM-DD")
+
+    rnd = sub.add_parser("round", help="Financing rounds")
+    rnd_sub = rnd.add_subparsers(dest="action")
+    rnd_add = rnd_sub.add_parser("add", help="Add a priced round")
+    rnd_add.add_argument("company_id")
+    rnd_add.add_argument("name")
+    rnd_add.add_argument("--date", default="", help="close date, YYYY-MM-DD")
+    rnd_add.add_argument("--price", type=float, default=0.0, help="price per share")
+    rnd_add.add_argument("--pre-money", type=float, default=0.0)
+    rnd_add.add_argument("--share-class", default="", help="the class issued in the round")
+
+    iss = sub.add_parser("issuance", help="Stock issued outright (founder stock, a round's preferred)")
+    iss_sub = iss.add_subparsers(dest="action")
+    iss_add = iss_sub.add_parser("add", help="Issue shares with the price paid")
+    iss_add.add_argument("company_id")
+    iss_add.add_argument("stakeholder_id")
+    iss_add.add_argument("share_class_id")
+    iss_add.add_argument("quantity", type=int)
+    iss_add.add_argument("--price", type=float, default=0.0, help="price paid per share (defaults to the round's price)")
+    iss_add.add_argument("--date", default="", help="issue date (defaults to the round's close date, else today)")
+    iss_add.add_argument("--certificate", default="", help="certificate number, unique in the company")
+    iss_add.add_argument("--round", default="", help="the round the shares were issued in")
+    iss_add.add_argument("--board-approval", default="", help="board approval date, YYYY-MM-DD")
+
+    txn = sub.add_parser("transaction", help="Exercises, cancellations, repurchases and transfers")
+    txn_sub = txn.add_subparsers(dest="action")
+
+    ex = sub.add_parser("exercise", help="Exercise vested options of a grant")
+    ex.add_argument("grant_id")
+    ex.add_argument("quantity", type=int)
+    ex.add_argument("--date", default="")
+    ex.add_argument("--note", default="")
+    cn = sub.add_parser("cancel", help="Cancel what is left of a grant, or cancel issued shares")
+    cn.add_argument("security_id", help="a grant id or a stock issuance id")
+    cn.add_argument("quantity", type=int, nargs="?", default=0, help="defaults to everything left")
+    cn.add_argument("--date", default="")
+    cn.add_argument("--expire", action="store_true", help="record unexercised options expiring instead")
+    cn.add_argument("--from", dest="from_stakeholder", default="", help="holder of transferred issuance shares")
+    cn.add_argument("--note", default="")
+    rp = sub.add_parser("repurchase", help="Buy back restricted stock or issued shares")
+    rp.add_argument("security_id")
+    rp.add_argument("quantity", type=int)
+    rp.add_argument("--price", type=float, default=0.0)
+    rp.add_argument("--date", default="")
+    rp.add_argument("--from", dest="from_stakeholder", default="")
+    rp.add_argument("--note", default="")
+    tr = sub.add_parser("transfer", help="Move issued shares to another stakeholder")
+    tr.add_argument("issuance_id")
+    tr.add_argument("to_stakeholder_id")
+    tr.add_argument("quantity", type=int)
+    tr.add_argument("--price", type=float, default=0.0)
+    tr.add_argument("--date", default="")
+    tr.add_argument("--from", dest="from_stakeholder", default="")
+    tr.add_argument("--note", default="")
+
     # list and show
     for name, what in (("company", "companies"), ("stakeholder", "stakeholders"), ("share-class", "share-classes"),
-                       ("grant", "grants"), ("safe", "safes"), ("note", "notes"), ("valuation", "valuations")):
+                       ("grant", "grants"), ("safe", "safes"), ("note", "notes"), ("valuation", "valuations"),
+                       ("plan", "plans"), ("round", "rounds"), ("issuance", "issuances"), ("transaction", "transactions")):
         group = {"company": c_sub, "stakeholder": sh_sub, "share-class": sc_sub, "grant": g_sub, "safe": safe_sub,
-                 "note": note_sub, "valuation": val_sub}[name]
+                 "note": note_sub, "valuation": val_sub, "plan": plan_sub, "round": rnd_sub, "issuance": iss_sub,
+                 "transaction": txn_sub}[name]
         listing = group.add_parser("list", help=f"List {what}")
         if name != "company":
             listing.add_argument("company_id")
@@ -184,9 +252,8 @@ def main(argv=None):
         records = load_company(store, company_id)
         store.close()
 
-        result = calculate_ownership(company_id, records.stakeholders, records.share_classes, records.grants,
-                                     records.vesting_schedules, records.safes, records.notes, records.valuations,
-                                     args.date, args.fully_diluted, args.round_price)
+        from .records import ownership_of
+        result = ownership_of(records, company_id, args.date, args.fully_diluted, args.round_price, args.include_pool)
         print(f"\nOwnership Summary (as of {result['as_of_date']}):")
         print(f"  Issued shares: {result['total_issued']:,}")
         print(f"  Fully diluted shares: {result['total_fully_diluted']:,}")
@@ -199,6 +266,10 @@ def main(argv=None):
         for entry in result["convertibles"]:
             if entry.get("remark"):
                 print(f"  Note: {entry['kind'].upper()} {entry['id']} {entry['remark']}.")
+        for pool in result.get("pools", []):
+            counted = " (counted in fully diluted)" if result.get("include_unallocated_pool") and result["fully_diluted"] else ""
+            print(f"  Pool {pool['name']}: {pool['authorized']:,} authorized, {pool['outstanding']:,} outstanding, "
+                  f"{pool['exercised']:,} exercised, {pool['available']:,} available{counted}")
 
     elif args.cmd == "scenario":
         from .records import load_company, scenario_holders
@@ -297,13 +368,28 @@ def _dispatch_write(args, service) -> bool:
                                                                      args.issue_price, args.liquidation_pref, args.conversion_ratio),
         ("grant", "issue"): lambda store: service.issue_grant(store, args.company_id, args.stakeholder_id, args.share_class_id,
                                                              args.quantity, args.type, args.date, args.price, args.vesting,
-                                                             args.cliff, args.months, args.vesting_start, args.board_approval, args.expires),
+                                                             args.cliff, args.months, args.vesting_start, args.board_approval, args.expires,
+                                                             args.plan),
         ("safe", "add"): lambda store: service.add_safe(store, args.company_id, args.investor_id, args.amount, args.cap,
                                                        args.discount, args.date, args.type),
         ("note", "add"): lambda store: service.add_note(store, args.company_id, args.investor_id, args.principal, args.interest,
                                                        args.date, args.maturity, args.cap, args.discount),
         ("valuation", "add"): lambda store: service.add_valuation(store, args.company_id, args.fmv, args.date, args.provider,
                                                                  args.methodology),
+        ("plan", "add"): lambda store: service.add_plan(store, args.company_id, args.name, args.authorized, args.share_class,
+                                                       args.board_approval),
+        ("round", "add"): lambda store: service.add_round(store, args.company_id, args.name, args.date, args.price,
+                                                         args.pre_money, args.share_class),
+        ("issuance", "add"): lambda store: service.issue_shares(store, args.company_id, args.stakeholder_id, args.share_class_id,
+                                                               args.quantity, args.price, args.date, args.certificate, args.round,
+                                                               args.board_approval),
+        ("exercise", None): lambda store: service.exercise(store, args.grant_id, args.quantity, args.date, args.note),
+        ("cancel", None): lambda store: service.cancel(store, args.security_id, args.quantity, args.date, args.note,
+                                                      args.expire, args.from_stakeholder),
+        ("repurchase", None): lambda store: service.repurchase(store, args.security_id, args.quantity, args.price, args.date,
+                                                              args.from_stakeholder, args.note),
+        ("transfer", None): lambda store: service.transfer(store, args.issuance_id, args.to_stakeholder_id, args.quantity,
+                                                          args.date, args.price, args.from_stakeholder, args.note),
     }
     write = writes.get((args.cmd, getattr(args, "action", None)))
     if write is None:
@@ -321,6 +407,14 @@ def _dispatch_write(args, service) -> bool:
         "safe": lambda r: f"Added SAFE: ${r.amount:,.2f} from {r.investor_id} (id: {r.id})",
         "note": lambda r: f"Added note: {r.principal:,.2f} from {r.investor_id} (id: {r.id})",
         "valuation": lambda r: f"Added valuation: FMV ${r.fmv_per_share:.4f}/share (id: {r.id})",
+        "plan": lambda r: f"Added equity plan: {r.name} with {r.authorized_shares:,} shares authorized (id: {r.id})",
+        "round": lambda r: f"Added round: {r.name} at {r.price_per_share:g} per share (id: {r.id})",
+        "issuance": lambda r: f"Issued {r.quantity:,} shares to stakeholder {r.stakeholder_id} at {r.price_per_share:g}"
+                              f"{' (certificate ' + r.certificate + ')' if r.certificate else ''} (id: {r.id})",
+        "exercise": lambda r: f"Exercised {r.quantity:,} options of grant {r.security_id} on {r.date} at {r.price_per_share:g} (id: {r.id})",
+        "cancel": lambda r: f"Recorded {r.kind.value} of {r.quantity:,} from {r.security_id} on {r.date} (id: {r.id})",
+        "repurchase": lambda r: f"Repurchased {r.quantity:,} shares of {r.security_id} on {r.date} at {r.price_per_share:g} (id: {r.id})",
+        "transfer": lambda r: f"Transferred {r.quantity:,} shares of {r.security_id} to stakeholder {r.to_stakeholder_id} on {r.date} (id: {r.id})",
     }
     print(messages[args.cmd](record))
     return True
@@ -334,12 +428,17 @@ _COLUMNS = {
     "safes": ["id", "investor_id", "amount", "cap", "discount", "type", "date", "status"],
     "notes": ["id", "investor_id", "principal", "interest_rate", "issue_date", "conversion_cap", "conversion_discount", "status"],
     "valuations": ["id", "date", "fmv_per_share", "provider"],
+    "plans": ["id", "name", "authorized", "granted", "exercised", "returned", "outstanding", "available"],
+    "rounds": ["id", "name", "close_date", "price_per_share", "pre_money", "share_class_id"],
+    "issuances": ["id", "stakeholder_id", "share_class_id", "quantity", "price_per_share", "issue_date", "certificate", "round_id"],
+    "transactions": ["id", "date", "kind", "security_id", "quantity", "price_per_share", "from_stakeholder_id", "to_stakeholder_id"],
 }
 
 
 def _print_listing(args, service) -> None:
     what = {"company": "companies", "stakeholder": "stakeholders", "share-class": "share-classes", "grant": "grants",
-            "safe": "safes", "note": "notes", "valuation": "valuations"}[args.cmd]
+            "safe": "safes", "note": "notes", "valuation": "valuations", "plan": "plans", "round": "rounds",
+            "issuance": "issuances", "transaction": "transactions"}[args.cmd]
     store = CapTableStore(source="cli")
     try:
         rows = service.listing(store, what, getattr(args, "company_id", None))
@@ -376,6 +475,11 @@ def _print_show(args, service) -> None:
         from .records import to_record
         rows = store.get_vesting_schedules([grant.vesting_schedule_id]) if grant.vesting_schedule_id else []
         schedule = to_record(VestingSchedule, rows[0]) if rows else None
+        from .ownership import positions
+        from .records import load_company
+        records = load_company(store, grant.company_id)
+        moves = positions(records.grants, records.issuances, records.transactions,
+                          parse_date(args.date) if args.date else date.today())[0].get(grant.id)
     finally:
         store.close()
     vested = calculate_vested(grant, schedule, args.date or date.today().isoformat())
@@ -384,6 +488,10 @@ def _print_show(args, service) -> None:
     print(f"  Granted: {grant.grant_date}   Vesting start: {grant.vesting_start or grant.grant_date}   Expires: {grant.expiration_date or '-'}")
     print(f"  Exercise price: {grant.exercise_price:g}   Board approval: {grant.board_approval_date or 'not recorded'}")
     print(f"  Vested on {vested.as_of_date}: {vested.vested:,} of {grant.quantity:,}")
+    if grant.plan_id:
+        print(f"  Plan: {grant.plan_id}")
+    if moves and any(moves.values()):
+        print(f"  Exercised {moves['exercised']:,}   Cancelled or expired {moves['cancelled']:,}   Repurchased {moves['repurchased']:,}")
 
 
 if __name__ == "__main__":

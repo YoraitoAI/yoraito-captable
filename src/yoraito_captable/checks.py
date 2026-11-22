@@ -60,12 +60,13 @@ def compliance_findings(records: CompanyRecords, as_of: date | None = None) -> l
 
 def anomaly_findings(records: CompanyRecords, as_of: date | None = None) -> list[dict]:
     """Patterns worth a look: a single grant over 10% of the fully diluted shares, option grants past their
-    expiration date still marked active, SAFEs with neither cap nor discount, the same grant entered twice, and a
-    holder with more than half the company."""
+    expiration date still marked active, SAFEs with neither cap nor discount, the same grant entered twice, a plan
+    that granted more than it authorizes, and a holder with more than half the company."""
     as_of = as_of or date.today()
     names = {s.id: s.name for s in records.stakeholders}
     ownership = calculate_ownership("", records.stakeholders, records.share_classes, records.grants, records.vesting_schedules,
-                                    records.safes, records.notes, [], as_of.isoformat(), True)
+                                    records.safes, records.notes, [], as_of.isoformat(), True, issuances=records.issuances,
+                                    transactions=records.transactions, plans=records.plans)
     total = ownership["total_fully_diluted"]
     findings: list[dict] = []
     seen: dict[tuple, str] = {}
@@ -83,6 +84,9 @@ def anomaly_findings(records: CompanyRecords, as_of: date | None = None) -> list
     for safe in records.safes:
         if safe.status == SAFEStatus.OUTSTANDING and not safe.cap and not safe.discount:
             findings.append(_finding("safe-no-terms", "warning", f"SAFE {safe.id} from {names.get(safe.investor_id, safe.investor_id)} has neither a cap nor a discount.", safe_id=safe.id))
+    for pool in ownership["pools"]:
+        if pool["available"] < 0:
+            findings.append(_finding("pool-over-granted", "warning", f"Plan {pool['name']} has granted {-pool['available']:,} shares more than its {pool['authorized']:,} authorized.", plan_id=pool["plan_id"]))
     for row in ownership["stakeholders"]:
         if row["percentage"] > 50:
             findings.append(_finding("concentration", "info", f"{row['name']} holds {row['percentage']}% of the fully diluted shares.", stakeholder_id=row["id"]))

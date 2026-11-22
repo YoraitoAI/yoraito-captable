@@ -12,10 +12,10 @@ from datetime import date, datetime
 from typing import Any
 
 from .models import (
-    SAFE, Company, ConvertibleNote, EquityGrant, GrantType, SAFEType, ShareClass, ShareClassType, Stakeholder,
-    StakeholderType, Valuation,
+    SAFE, Company, ConvertibleNote, EquityGrant, EquityPlan, FinancingRound, GrantStatus, GrantType, SAFEType, ShareClass,
+    ShareClassType, Stakeholder, StakeholderType, StockIssuance, Transaction, TransactionKind, Valuation, VestingSchedule,
 )
-from .records import to_record, vesting_preset
+from .records import load_company, to_record, vesting_preset
 from .storage import CapTableStore
 from .vesting import parse_date
 
@@ -87,8 +87,30 @@ def get_grant(store: CapTableStore, grant_id: str) -> EquityGrant:
     return to_record(EquityGrant, row)
 
 
+def get_plan(store: CapTableStore, company_id: str, plan_id: str) -> EquityPlan:
+    row = next((row for row in store.get_plans(company_id) if row["id"] == plan_id), None)
+    if row is None:
+        raise CapTableError(f"no equity plan {plan_id!r} in company {company_id!r}; `yoraito-captable plan list {company_id}` shows them")
+    return to_record(EquityPlan, row)
+
+
+def get_round(store: CapTableStore, company_id: str, round_id: str) -> FinancingRound:
+    row = next((row for row in store.get_rounds(company_id) if row["id"] == round_id), None)
+    if row is None:
+        raise CapTableError(f"no round {round_id!r} in company {company_id!r}; `yoraito-captable round list {company_id}` shows them")
+    return to_record(FinancingRound, row)
+
+
+def get_issuance(store: CapTableStore, issuance_id: str) -> StockIssuance:
+    row = next((row for row in store.get_issuances() if row["id"] == issuance_id), None)
+    if row is None:
+        raise CapTableError(f"no stock issuance with id {issuance_id!r}")
+    return to_record(StockIssuance, row)
+
+
 def listing(store: CapTableStore, what: str, company_id: str | None = None) -> list[dict[str, Any]]:
-    """Rows of one kind: companies, stakeholders, share-classes, grants, safes, notes or valuations."""
+    """Rows of one kind: companies, stakeholders, share-classes, grants, safes, notes, valuations, plans, rounds,
+    issuances or transactions."""
     readers = {
         "companies": lambda: store.get_companies(),
         "stakeholders": lambda: store.get_stakeholders(company_id),
@@ -97,6 +119,10 @@ def listing(store: CapTableStore, what: str, company_id: str | None = None) -> l
         "safes": lambda: store.get_safes(company_id),
         "notes": lambda: store.get_notes(company_id),
         "valuations": lambda: store.get_valuations(company_id),
+        "plans": lambda: [{**row, **pool(store, company_id, row["id"])} for row in store.get_plans(company_id)],
+        "rounds": lambda: store.get_rounds(company_id),
+        "issuances": lambda: store.get_issuances(company_id),
+        "transactions": lambda: store.get_transactions(company_id),
     }
     if what not in readers:
         raise CapTableError(f"cannot list {what!r}; choose one of {', '.join(readers)}")
@@ -156,11 +182,17 @@ def add_share_class(store: CapTableStore, company_id: str, name: str, type: str 
 def issue_grant(store: CapTableStore, company_id: str, stakeholder_id: str, share_class_id: str, quantity: int,
                 grant_type: str = "iso", grant_date: str = "", exercise_price: float = 0.0, vesting: str = "4y1c",
                 cliff_months: int = 12, vesting_months: int = 48, vesting_start: str = "",
-                board_approval_date: str = "", expiration_date: str = "") -> EquityGrant:
+                board_approval_date: str = "", expiration_date: str = "", plan_id: str = "") -> EquityGrant:
     get_company(store, company_id)
     get_stakeholder(store, company_id, stakeholder_id)
     get_share_class(store, company_id, share_class_id)
     _positive(quantity, "quantity")
+    if plan_id:
+        plan = get_plan(store, company_id, plan_id)
+        available = pool(store, company_id, plan_id)["available"]
+        if quantity > available:
+            raise CapTableError(f"plan {plan.name!r} has {available:,} shares available and this grant needs {int(quantity):,}; "
+                                "increase the plan's authorized shares first")
     _positive(exercise_price, "exercise price", allow_zero=True)
     kind = _choice(GrantType, grant_type, "grant type")
     issued = _date(grant_date, "grant date")
@@ -175,7 +207,8 @@ def issue_grant(store: CapTableStore, company_id: str, stakeholder_id: str, shar
                         vesting_schedule_id=schedule.id if schedule else None,
                         vesting_start=_date(vesting_start, "vesting start", default_today=False) or issued,
                         board_approval_date=_date(board_approval_date, "board approval date", default_today=False),
-                        expiration_date=_date(expiration_date, "expiration date", default_today=False), created_at=_now())
+                        expiration_date=_date(expiration_date, "expiration date", default_today=False), created_at=_now(),
+                        plan_id=plan_id or None)
     store.save_grant(grant)
     return grant
 
@@ -220,3 +253,226 @@ def add_valuation(store: CapTableStore, company_id: str, fmv_per_share: float, v
                           created_at=_now())
     store.save_valuation(valuation)
     return valuation
+
+
+# ---- plans, rounds, stock issuances ----------------------------------------------------------------------------------
+
+def add_plan(store: CapTableStore, company_id: str, name: str, authorized_shares: int, share_class_id: str = "",
+             board_approval_date: str = "") -> EquityPlan:
+    """An equity plan with its authorized pool; grants drawn from it (``plan_id``) cannot exceed what is left."""
+    get_company(store, company_id)
+    name = " ".join((name or "").split())
+    if not name:
+        raise CapTableError("an equity plan needs a name")
+    if any(_key(row["name"]) == _key(name) for row in store.get_plans(company_id)):
+        raise CapTableError(f"an equity plan named {name!r} already exists in this company")
+    _positive(authorized_shares, "authorized shares")
+    if share_class_id:
+        get_share_class(store, company_id, share_class_id)
+    plan = EquityPlan(id=new_id(), company_id=company_id, name=name, authorized_shares=int(authorized_shares),
+                      share_class_id=share_class_id or "",
+                      board_approval_date=_date(board_approval_date, "board approval date", default_today=False), created_at=_now())
+    store.save_plan(plan)
+    return plan
+
+
+def pool(store: CapTableStore, company_id: str, plan_id: str, as_of: str = "") -> dict:
+    """A plan's authorized, granted, exercised, returned and available shares."""
+    from .ownership import pool_usage, positions
+    plan = get_plan(store, company_id, plan_id)
+    records = load_company(store, company_id)
+    when = parse_date(as_of) if as_of else date.max
+    moves, _ = positions(records.grants, records.issuances, records.transactions, when)
+    return pool_usage([plan], records.grants, moves, when)[0]
+
+
+def add_round(store: CapTableStore, company_id: str, name: str, close_date: str = "", price_per_share: float = 0.0,
+              pre_money: float = 0.0, share_class_id: str = "") -> FinancingRound:
+    get_company(store, company_id)
+    name = " ".join((name or "").split())
+    if not name:
+        raise CapTableError("a round needs a name")
+    if any(_key(row["name"]) == _key(name) for row in store.get_rounds(company_id)):
+        raise CapTableError(f"a round named {name!r} already exists in this company")
+    _positive(price_per_share, "price per share", allow_zero=True)
+    _positive(pre_money, "pre-money valuation", allow_zero=True)
+    if share_class_id:
+        get_share_class(store, company_id, share_class_id)
+    round_ = FinancingRound(id=new_id(), company_id=company_id, name=name, close_date=_date(close_date, "close date"),
+                            price_per_share=price_per_share, pre_money=pre_money, share_class_id=share_class_id or "",
+                            created_at=_now())
+    store.save_round(round_)
+    return round_
+
+
+def issue_shares(store: CapTableStore, company_id: str, stakeholder_id: str, share_class_id: str, quantity: int,
+                 price_per_share: float = 0.0, issue_date: str = "", certificate: str = "", round_id: str = "",
+                 board_approval_date: str = "") -> StockIssuance:
+    """Stock issued outright (founder stock, a round's preferred), with the price paid and the certificate number.
+    In a round, the price defaults to the round's price."""
+    get_company(store, company_id)
+    get_stakeholder(store, company_id, stakeholder_id)
+    share_class = get_share_class(store, company_id, share_class_id)
+    if share_class.type in (ShareClassType.OPTION, ShareClassType.WARRANT, ShareClassType.RSU):
+        raise CapTableError(f"{share_class.name!r} is a {share_class.type.value} class; issue stock in a common or preferred "
+                            "class, or use `grant issue` for options and units")
+    _positive(quantity, "quantity")
+    _positive(price_per_share, "price per share", allow_zero=True)
+    round_ = get_round(store, company_id, round_id) if round_id else None
+    certificate = (certificate or "").strip()
+    if certificate and any(_key(row["certificate"] or "") == _key(certificate) for row in store.get_issuances(company_id)):
+        raise CapTableError(f"certificate {certificate!r} is already used in this company")
+    issued = _date(issue_date, "issue date") if issue_date or not round_ else round_.close_date
+    issuance = StockIssuance(id=new_id(), company_id=company_id, stakeholder_id=stakeholder_id, share_class_id=share_class_id,
+                             quantity=int(quantity), price_per_share=price_per_share or (round_.price_per_share if round_ else 0.0),
+                             issue_date=issued, certificate=certificate, round_id=round_id or "",
+                             board_approval_date=_date(board_approval_date, "board approval date", default_today=False),
+                             created_at=_now())
+    store.save_issuance(issuance)
+    return issuance
+
+
+# ---- transactions -----------------------------------------------------------------------------------------------------
+
+def _security(store: CapTableStore, security_id: str) -> tuple[str, Any]:
+    row = next((row for row in store.get_grants() if row["id"] == security_id), None)
+    if row is not None:
+        return "grant", to_record(EquityGrant, row)
+    row = next((row for row in store.get_issuances() if row["id"] == security_id), None)
+    if row is not None:
+        return "issuance", to_record(StockIssuance, row)
+    raise CapTableError(f"no grant or stock issuance with id {security_id!r}")
+
+
+def _state(store: CapTableStore, company_id: str, when: date):
+    from .ownership import positions
+    records = load_company(store, company_id)
+    return records, positions(records.grants, records.issuances, records.transactions, when)
+
+
+def _vested(store: CapTableStore, grant: EquityGrant, on: str) -> int:
+    from .vesting import calculate_vested
+    rows = store.get_vesting_schedules([grant.vesting_schedule_id]) if grant.vesting_schedule_id else []
+    schedule = to_record(VestingSchedule, rows[0]) if rows else None
+    return calculate_vested(grant, schedule, on).vested
+
+
+def _record(store: CapTableStore, company_id: str, kind: TransactionKind, security_id: str, quantity: int, on: str,
+            price: float = 0.0, source: str = "", to: str = "", note: str = "") -> Transaction:
+    transaction = Transaction(id=new_id(), company_id=company_id, kind=kind, security_id=security_id, quantity=int(quantity),
+                              date=on, price_per_share=price, from_stakeholder_id=source, to_stakeholder_id=to,
+                              note=(note or "").strip(), created_at=_now())
+    store.save_transaction(transaction)
+    return transaction
+
+
+def _check_not_before(on: str, start: str, what: str) -> None:
+    if start and on < start:
+        raise CapTableError(f"the date {on} is before the {what} ({start})")
+
+
+def _left_on(store, company_id, grant: EquityGrant, on: str) -> tuple[dict, dict]:
+    """A grant's exercised, cancelled and repurchased quantities on ``on`` and with every recorded transaction (a
+    new transaction must fit both, so a back-dated one cannot undo a later one)."""
+    _, (at_date, _) = _state(store, company_id, parse_date(on))
+    _, (latest, _) = _state(store, company_id, date.max)
+    return at_date[grant.id], latest[grant.id]
+
+
+def exercise(store: CapTableStore, grant_id: str, quantity: int, on: str = "", note: str = "") -> Transaction:
+    """Exercise vested options: they become issued shares at the grant's exercise price."""
+    kind, grant = _security(store, grant_id)
+    if kind != "grant" or grant.grant_type not in (GrantType.ISO, GrantType.NSO):
+        raise CapTableError("only ISO and NSO option grants can be exercised")
+    if grant.status != GrantStatus.ACTIVE:
+        raise CapTableError(f"grant {grant.id} is {grant.status.value}, not active")
+    _positive(quantity, "quantity")
+    on = _date(on, "exercise date")
+    _check_not_before(on, grant.grant_date, "grant date")
+    if grant.expiration_date and on > grant.expiration_date:
+        raise CapTableError(f"grant {grant.id} expired on {grant.expiration_date}")
+    at_date, latest = _left_on(store, grant.company_id, grant, on)
+    vested = min(_vested(store, grant, on), grant.quantity - at_date["cancelled"])
+    exercisable = min(vested - at_date["exercised"], grant.quantity - latest["cancelled"] - latest["exercised"])
+    if quantity > exercisable:
+        raise CapTableError(f"{max(exercisable, 0):,} options of grant {grant.id} can be exercised on {on} "
+                            f"({vested:,} vested, {at_date['exercised']:,} already exercised); asked for {int(quantity):,}")
+    return _record(store, grant.company_id, TransactionKind.EXERCISE, grant.id, quantity, on, grant.exercise_price, note=note)
+
+
+def cancel(store: CapTableStore, security_id: str, quantity: int = 0, on: str = "", note: str = "",
+           expire: bool = False, from_stakeholder_id: str = "") -> Transaction:
+    """Cancel what is left of a grant (quantity 0 means all of it), or cancel issued shares. Plan shares return to
+    the pool. ``expire`` records unexercised options lapsing instead of a cancellation."""
+    kind, security = _security(store, security_id)
+    on = _date(on, "cancellation date")
+    if kind == "grant":
+        grant = security
+        if grant.status != GrantStatus.ACTIVE:
+            raise CapTableError(f"grant {grant.id} is {grant.status.value}, not active")
+        _check_not_before(on, grant.grant_date, "grant date")
+        at_date, latest = _left_on(store, grant.company_id, grant, on)
+        left = min(grant.quantity - sum(at_date.values()), grant.quantity - sum(latest.values()))
+        quantity = quantity or left
+        _positive(quantity, "quantity")
+        if quantity > left:
+            raise CapTableError(f"grant {grant.id} has {max(left, 0):,} left to cancel; asked for {int(quantity):,}")
+        if expire and grant.grant_type not in (GrantType.ISO, GrantType.NSO, GrantType.SAR):
+            raise CapTableError("only options and SARs expire; cancel other grants instead")
+        return _record(store, grant.company_id, TransactionKind.EXPIRE if expire else TransactionKind.CANCEL, grant.id,
+                       quantity, on, note=note)
+    if expire:
+        raise CapTableError("issued shares do not expire; cancel or repurchase them")
+    return _move_shares(store, security, TransactionKind.CANCEL, quantity, on, 0.0, from_stakeholder_id, "", note)
+
+
+def repurchase(store: CapTableStore, security_id: str, quantity: int, price_per_share: float = 0.0, on: str = "",
+               from_stakeholder_id: str = "", note: str = "") -> Transaction:
+    """The company buys back issued shares: restricted stock (an RSA grant) or shares of a stock issuance."""
+    kind, security = _security(store, security_id)
+    _positive(quantity, "quantity")
+    _positive(price_per_share, "price per share", allow_zero=True)
+    on = _date(on, "repurchase date")
+    if kind == "grant":
+        grant = security
+        if grant.grant_type != GrantType.RSA:
+            raise CapTableError("only restricted stock (RSA) grants can be repurchased; cancel options and units instead")
+        _check_not_before(on, grant.grant_date, "grant date")
+        at_date, latest = _left_on(store, grant.company_id, grant, on)
+        held = min(grant.quantity - at_date["cancelled"] - at_date["repurchased"],
+                   grant.quantity - latest["cancelled"] - latest["repurchased"])
+        if quantity > held:
+            raise CapTableError(f"grant {grant.id} has {max(held, 0):,} shares to repurchase; asked for {int(quantity):,}")
+        return _record(store, grant.company_id, TransactionKind.REPURCHASE, grant.id, quantity, on, price_per_share, note=note)
+    return _move_shares(store, security, TransactionKind.REPURCHASE, quantity, on, price_per_share, from_stakeholder_id, "", note)
+
+
+def transfer(store: CapTableStore, issuance_id: str, to_stakeholder_id: str, quantity: int, on: str = "",
+             price_per_share: float = 0.0, from_stakeholder_id: str = "", note: str = "") -> Transaction:
+    """Move issued shares of a stock issuance to another stakeholder of the same company."""
+    kind, issuance = _security(store, issuance_id)
+    if kind != "issuance":
+        raise CapTableError("only issued stock can be transferred; grants stay with the person they were granted to")
+    get_stakeholder(store, issuance.company_id, to_stakeholder_id)
+    _positive(quantity, "quantity")
+    _positive(price_per_share, "price per share", allow_zero=True)
+    return _move_shares(store, issuance, TransactionKind.TRANSFER, quantity, _date(on, "transfer date"), price_per_share,
+                        from_stakeholder_id, to_stakeholder_id, note)
+
+
+def _move_shares(store: CapTableStore, issuance: StockIssuance, kind: TransactionKind, quantity: int, on: str, price: float,
+                 from_stakeholder_id: str, to_stakeholder_id: str, note: str) -> Transaction:
+    source = from_stakeholder_id or issuance.stakeholder_id
+    get_stakeholder(store, issuance.company_id, source)
+    if to_stakeholder_id and to_stakeholder_id == source:
+        raise CapTableError("a transfer needs a different stakeholder to receive the shares")
+    _check_not_before(on, issuance.issue_date, "issue date")
+    _, (_, at_date) = _state(store, issuance.company_id, parse_date(on))
+    _, (_, latest) = _state(store, issuance.company_id, date.max)
+    held = min(at_date.get(issuance.id, {}).get(source, 0), latest.get(issuance.id, {}).get(source, 0))
+    quantity = quantity or held
+    _positive(quantity, "quantity")
+    if quantity > held:
+        raise CapTableError(f"stakeholder {source} holds {max(held, 0):,} shares of issuance {issuance.id} on {on}; "
+                            f"asked for {int(quantity):,}")
+    return _record(store, issuance.company_id, kind, issuance.id, quantity, on, price, source, to_stakeholder_id, note)

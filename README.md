@@ -20,8 +20,24 @@ yoraito-captable share-class add <company_id> "Common" --type common
 # Issue equity grant (4-year vesting, 1-year cliff)
 yoraito-captable grant issue <company_id> <stakeholder_id> <share_class_id> 6000 --type rsa --date 2026-01-01
 
-# View ownership
+# Founder stock, an option pool, and a grant drawn from it
+yoraito-captable issuance add <company_id> <stakeholder_id> <common_class_id> 8000000 --price 0.0001 --date 2026-01-01 --certificate CS-1
+yoraito-captable plan add <company_id> "2026 Plan" 1000000 --share-class <common_class_id>
+yoraito-captable grant issue <company_id> <stakeholder_id> <option_class_id> 48000 --type iso --price 0.10 --plan <plan_id>
+
+# A priced round and its preferred stock (price and date default to the round's)
+yoraito-captable round add <company_id> "Series A" --date 2026-06-01 --price 1.00 --share-class <series_a_class_id>
+yoraito-captable issuance add <company_id> <investor_id> <series_a_class_id> 2000000 --round <round_id>
+
+# Transactions: each is dated and checked against what is vested or held on that date
+yoraito-captable exercise <grant_id> 10000 --date 2027-02-01
+yoraito-captable cancel <grant_id> --date 2027-06-30            # everything left; --expire for lapsed options
+yoraito-captable repurchase <issuance_or_rsa_grant_id> 1000000 --price 0.0001
+yoraito-captable transfer <issuance_id> <to_stakeholder_id> 500000 --date 2027-03-01
+
+# View ownership (on a date; --include-pool adds the available pool to fully diluted)
 yoraito-captable ownership <company_id>
+yoraito-captable ownership <company_id> --date 2027-01-01 --include-pool
 
 # Model dilution scenario
 yoraito-captable scenario <company_id> "Series A" --investment 5000000 --pre-money 10000000 --option-pool 10
@@ -62,11 +78,14 @@ yoraito-captable-mcp
 - **409A valuations** — FMV tracking; option grants checked against them
 - **Dilution modeling** — priced rounds with the new option pool in the pre-money
 - **Exit waterfall** — non-participating liquidation preferences (pari passu), conversion when it pays more, options net of exercise price
-- **Ownership summary** — issued and fully diluted shares, vested shares
+- **Ownership summary** — issued and fully diluted shares, vested shares, on any date (grants, issuances and transactions after it are left out)
+- **Stock issuances and rounds** — shares issued outright with the price paid and certificate number, grouped by priced round
+- **Equity plans** — the option pool: authorized, granted, exercised, returned and available; grants cannot draw more than is left
+- **Transactions** — exercise, cancel, expire, repurchase and transfer, each dated; cancelling stops vesting and returns plan shares to the pool
 - **Compliance and anomaly checks** — done by code: options without a current 409A or below FMV, ISOs to non-employees, missing board approvals, expired grants still active, SAFEs without terms
 - **DuckDB storage** — local, no database setup (`~/.yoraito/captable/data.duckdb`); one process writes at a time
 - **Web UI** — create companies, view ownership
-- **MCP server** — 16 tools for AI agents, including `captable_list`; tools that change the cap table are marked as writes
+- **MCP server** — 20 tools for AI agents, including `captable_list` and `captable_record_transaction`; tools that change the cap table are marked as writes
 - **CLI** — full command-line interface
 - **AI notes** (optional) — grant-size proposals, extra compliance and anomaly notes, scenario explanations
 - **BYOAI** — OpenAI, Anthropic, Ollama, any OpenAI-compatible endpoint
