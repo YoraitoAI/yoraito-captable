@@ -109,3 +109,7 @@ uv run pytest            # each test uses its own YORAITO_HOME
 ## License
 
 MIT License.
+
+## Yoraito Core
+
+Pin `7f1ef75`. Move `storage.py` to `yoraito_core.storage` and `mcp_server.py` to `yoraito_core.mcp`. Keep the cap table maths and the CLI. See `yoraito-core/docs/ADOPTION.md` and `docs/GENERICITY.md`.
