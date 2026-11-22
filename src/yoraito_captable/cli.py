@@ -222,6 +222,14 @@ def main(argv=None):
     tpl = sub.add_parser("import-template", help="Write the import workbook template")
     tpl.add_argument("file", nargs="?", default="cap-table-import-template.xlsx")
 
+    comp = sub.add_parser("compliance", help="ISO $100K limit, Rule 701, 409A and Form 3921 checks")
+    comp.add_argument("company_id")
+    comp.add_argument("--date", default="")
+    f3921 = sub.add_parser("form3921", help="Write the Form 3921 data for a year's ISO exercises (.xlsx)")
+    f3921.add_argument("company_id")
+    f3921.add_argument("year", type=int)
+    f3921.add_argument("file")
+
     oc = sub.add_parser("ocf", help="Open Cap Table Format 1.2.0: export a company, or import a package")
     oc_sub = oc.add_subparsers(dest="action")
     oc_out = oc_sub.add_parser("export", help="Write the company as an OCF .zip")
@@ -270,6 +278,9 @@ def main(argv=None):
     try:
         if args.cmd == "draft":
             _draft_command(args)
+            return
+        if args.cmd in ("compliance", "form3921"):
+            _compliance_command(args)
             return
         if args.cmd == "ocf":
             _ocf_command(args)
@@ -401,6 +412,36 @@ def main(argv=None):
 
     else:
         parser.print_help()
+
+
+def _compliance_command(args) -> None:
+    from . import compliance, service
+    from .records import load_company
+    store = CapTableStore(source="cli")
+    try:
+        company = service.get_company(store, args.company_id)
+        records = load_company(store, args.company_id)
+    finally:
+        store.close()
+    if args.cmd == "form3921":
+        Path(args.file).write_bytes(compliance.form_3921_xlsx(records, company.name, args.year))
+        print(f"Wrote {args.file}: {len(compliance.form_3921(records, args.year))} ISO exercise(s) in {args.year}")
+        return
+    report = compliance.tracker(records, parse_date(args.date) if args.date else date.today())
+    v = report["valuation"]
+    print(f"409A: {v['status']}" + (f" ({v['date']}, {v['age_months']} months)" if v["date"] else ""))
+    if not report["iso_over"]:
+        print("ISO $100,000 limit: no one over")
+    for row in report["iso_over"]:
+        print(f"ISO $100,000 limit: {row['name']} {row['year']}: ${row['value']:,.2f} first exercisable; "
+              f"{row['excess_shares']:,} shares (${row['excess_value']:,.2f}) are NSOs")
+    r = report["rule_701"]
+    best = r["largest_12_months"]
+    print(f"Rule 701: largest 12 months ${best['amount']:,.2f} ({best['shares']:,} shares, {best['start']} to {best['end']}). {r['message']}")
+    if r["disclosure_required"]:
+        print(f"  {r['disclosure_message']}")
+    f = report["form_3921"]
+    print(f"Form 3921 {f['year']}: {len(f['rows'])} ISO exercise(s); due {f['due']}")
 
 
 def _ocf_command(args) -> None:

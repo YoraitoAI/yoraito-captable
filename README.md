@@ -41,6 +41,10 @@ yoraito-captable import-template cap-table.xlsx
 yoraito-captable import <company_id> cap-table.xlsx
 yoraito-captable import <company_id> cap-table.xlsx --commit
 
+# Compliance: ISO $100K limit, Rule 701, 409A age, Form 3921 data
+yoraito-captable compliance <company_id>
+yoraito-captable form3921 <company_id> 2026 form-3921-2026.xlsx
+
 # Open Cap Table Format 1.2.0: move a cap table between tools (import previews unless --commit)
 yoraito-captable ocf export <company_id> cap.ocf.zip
 yoraito-captable ocf import <company_id> cap.ocf.zip --commit
@@ -98,6 +102,13 @@ yoraito-captable-mcp
 - **Stock issuances and rounds** — shares issued outright with the price paid and certificate number, grouped by priced round
 - **Equity plans** — the option pool: authorized, granted, exercised, returned and available; grants cannot draw more than is left
 - **Transactions** — exercise, cancel, expire, repurchase and transfer, each dated; cancelling stops vesting and returns plan shares to the pool
+- **Compliance trackers** (US):
+  - ISO $100,000 yearly limit, per person, year and grant;
+  - Rule 701 largest 12-month total, against $1M, 15% of shares outstanding and the $10M disclosure threshold;
+  - 409A age;
+  - Form 3921 data for each year's ISO exercises.
+
+  These are on the Compliance page, the dashboard tasks, the CLI and MCP. They are checks to act on, not legal advice.
 - **Compliance and anomaly checks** — done by code: options without a current 409A or below FMV, ISOs to non-employees, missing board approvals, expired grants still active, SAFEs without terms
 - **DuckDB storage** — local, no database setup (`~/.yoraito/captable/data.duckdb`); one process writes at a time
 - **Web UI** (`yoraito-captable-web`, localhost only):

@@ -193,6 +193,7 @@ textarea { width: 100%; min-height: 110px; padding: 8px; border: 1px solid var(-
       <a href="#/issue" data-page="issue">Issue equity</a>
       <a href="#/securities" data-page="securities">Securities</a>
       <a href="#/valuations" data-page="valuations">Valuations (409A)</a>
+      <a href="#/compliance" data-page="compliance">Compliance</a>
       <a href="#/health" data-page="health">Health checks <span class="count" id="health-count" hidden></span></a>
       <a href="#/activity" data-page="activity">Activity</a>
       <hr>
@@ -634,6 +635,22 @@ pages.import = async main => {
   };
 };
 
+pages.compliance = async main => {
+  main.innerHTML = skeleton(5);
+  const c = await api(`/api/companies/${cid()}/compliance?${q()}`);
+  const v = c.valuation, r = c.rule_701, best = r.largest_12_months, f = c.form_3921;
+  const badge = (level, text) => `<span class="badge ${level}">${esc(text)}</span>`;
+  const vBadge = { current: badge("ok", "Current"), due: badge("attention", "Due soon"), stale: badge("required", "Stale"), missing: badge("neutral", "None") }[v.status];
+  const isoRows = c.iso_limit.map(row => `<tr><td>${esc(row.name)}</td><td class="n">${row.year}</td><td class="n">${money(row.value)}</td><td class="n">${row.excess_shares ? n(row.excess_shares) : ""}</td><td class="n">${row.excess_value ? money(row.excess_value) : ""}</td><td>${row.over ? badge("attention", "Over") : badge("ok", "Within")}${row.missing_fmv ? " " + badge("required", "No 409A at grant") : ""}</td></tr>`);
+  const f3921 = f.rows.map(x => `<tr><td>${esc(x.employee)}</td><td>${dateText(x.box1_grant_date)}</td><td>${dateText(x.box2_exercise_date)}</td><td class="n">${price(x.box3_exercise_price)}</td><td class="n">${x.box4_fmv_on_exercise !== null ? price(x.box4_fmv_on_exercise) : badge("required", "No 409A")}</td><td class="n">${n(x.box5_shares)}</td></tr>`);
+  main.innerHTML = `<p class="lead">Checks computed from the cap table on ${dateText(c.as_of_date)}. They tell you what to act on; they are not legal or tax advice.</p><div class="stack">
+    <section class="panel"><header><h2>409A valuation</h2>${vBadge}</header><div class="body">${v.date ? `Latest: ${price(v.fmv_per_share)} on ${dateText(v.date)}, ${v.age_months} months old${v.after_round ? `, before the ${esc(v.after_round)} round` : ""}. New option grants need a 409A under 12 months old and from after the last priced round.` : "No 409A is recorded. Option grants need one on or before their grant date."} <a href="#/valuations">Valuations</a></div></section>
+    <section class="panel"><header><h2>ISO $100,000 limit</h2>${c.iso_over.length ? badge("attention", `${c.iso_over.length} over`) : badge("ok", "No one over")}</header><div class="body muted">The FMV at grant of ISOs that first become exercisable for one person in a calendar year counts toward $100,000; the shares above it are NSOs. Grants count in the order they were granted.</div>${table([{ label: "Holder" }, { label: "Year", n: 1 }, { label: "First exercisable (FMV at grant)", n: 1 }, { label: "Shares over", n: 1 }, { label: "Value over", n: 1 }, { label: "" }], isoRows, "No ISOs.")}</section>
+    <section class="panel"><header><h2>Rule 701</h2>${r.disclosure_required ? badge("required", "Disclosure needed") : r.status === "ok" ? badge("ok", "Within") : badge("attention", "Check total assets")}</header><div class="body"><div class="totals"><div><span>Largest 12 months</span><strong>${money(best.amount) || "$0"}</strong></div><div><span>Shares</span><strong>${n(best.shares)}</strong></div><div><span>15% of common outstanding</span><strong>${n(r.fifteen_percent_shares)}</strong></div></div><p style="margin:0">${best.start ? `${dateText(best.start)} to ${dateText(best.end)}, ${best.grants} grant(s). ` : ""}${esc(r.message)}</p>${r.disclosure_required ? `<p style="margin:8px 0 0;color:var(--required)">${esc(r.disclosure_message)}</p>` : ""}</div></section>
+    <section class="panel"><header><h2>Form 3921, ${f.year}</h2><a class="btn small" href="/api/companies/${cid()}/form3921/${f.year}.xlsx">Download .xlsx</a></header><div class="body muted">One per ISO exercise. Due ${esc(f.due)}.</div>${table([{ label: "Employee" }, { label: "Box 1 Granted" }, { label: "Box 2 Exercised" }, { label: "Box 3 Exercise price", n: 1 }, { label: "Box 4 FMV on exercise", n: 1 }, { label: "Box 5 Shares", n: 1 }], f3921, `No ISO exercises in ${f.year}.`)}</section>
+  </div>`;
+};
+
 pages.valuations = async main => {
   main.innerHTML = skeleton(4);
   const { valuations } = await lists("valuations");
@@ -721,7 +738,7 @@ pages.settings = async main => {
 };
 
 /* ---------- shell ---------- */
-const titles = { import: "Import a cap table", issue: "Issue equity", dashboard: "Dashboard", captable: "Cap table", stakeholders: "Stakeholders", securities: "Securities", valuations: "Valuations (409A)", health: "Health checks", activity: "Activity", settings: "Classes, plans and rounds" };
+const titles = { compliance: "Compliance", import: "Import a cap table", issue: "Issue equity", dashboard: "Dashboard", captable: "Cap table", stakeholders: "Stakeholders", securities: "Securities", valuations: "Valuations (409A)", health: "Health checks", activity: "Activity", settings: "Classes, plans and rounds" };
 function setTitle(text) { const h = $("#title"); if (h) h.textContent = text; document.title = `${text} · yoraito-captable`; }
 
 function welcome(main) {
