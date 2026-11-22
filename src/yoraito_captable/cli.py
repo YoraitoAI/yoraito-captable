@@ -138,6 +138,11 @@ def main(argv=None):
     # mcp
     mcp = sub.add_parser("mcp", help="Start MCP server")
 
+    # changes
+    ch = sub.add_parser("changes", help="Show the change log: every write, latest first")
+    ch.add_argument("company_id")
+    ch.add_argument("--limit", type=int, default=50)
+
     args = parser.parse_args(argv)
 
     import uuid
@@ -145,21 +150,21 @@ def main(argv=None):
         return str(uuid.uuid4())[:8]
 
     if args.cmd == "company" and args.action == "create":
-        store = CapTableStore()
+        store = CapTableStore(source="cli")
         company = Company(id=gen_id(), name=args.name, incorporation_date=args.date, jurisdiction=args.jurisdiction, created_at=__import__("datetime").datetime.now().isoformat())
         store.save_company(company)
         store.close()
         print(f"Created company: {company.name} (id: {company.id})")
 
     elif args.cmd == "stakeholder" and args.action == "add":
-        store = CapTableStore()
+        store = CapTableStore(source="cli")
         sh = Stakeholder(id=gen_id(), company_id=args.company_id, name=args.name, type=StakeholderType(args.type), email=args.email, created_at=__import__("datetime").datetime.now().isoformat())
         store.save_stakeholder(sh)
         store.close()
         print(f"Added stakeholder: {sh.name} ({sh.type.value})")
 
     elif args.cmd == "share-class" and args.action == "add":
-        store = CapTableStore()
+        store = CapTableStore(source="cli")
         sc = ShareClass(id=gen_id(), company_id=args.company_id, name=args.name, type=ShareClassType(args.type), par_value=args.par_value,
                         issue_price=args.issue_price, liquidation_pref=args.liquidation_pref, created_at=__import__("datetime").datetime.now().isoformat())
         store.save_share_class(sc)
@@ -167,7 +172,7 @@ def main(argv=None):
         print(f"Added share class: {sc.name} ({sc.type.value})")
 
     elif args.cmd == "grant" and args.action == "issue":
-        store = CapTableStore()
+        store = CapTableStore(source="cli")
         from .records import vesting_preset
         vs = vesting_preset(args.vesting, args.cliff, args.months)
         vesting_id = None
@@ -185,7 +190,7 @@ def main(argv=None):
         print(f"Issued grant: {grant.quantity} {grant.grant_type.value} to stakeholder {grant.stakeholder_id} (id: {grant.id})")
 
     elif args.cmd == "safe" and args.action == "add":
-        store = CapTableStore()
+        store = CapTableStore(source="cli")
         safe = SAFE(id=gen_id(), company_id=args.company_id, investor_id=args.investor_id,
                     amount=args.amount, cap=args.cap, discount=args.discount,
                     date=args.date or date.today().isoformat(), type=SAFEType(args.type),
@@ -196,7 +201,7 @@ def main(argv=None):
 
     elif args.cmd == "note" and args.action == "add":
         from .models import ConvertibleNote
-        store = CapTableStore()
+        store = CapTableStore(source="cli")
         note = ConvertibleNote(id=gen_id(), company_id=args.company_id, investor_id=args.investor_id, principal=args.principal,
                                interest_rate=args.interest, issue_date=args.date or date.today().isoformat(),
                                maturity_date=args.maturity, conversion_cap=args.cap, conversion_discount=args.discount,
@@ -206,7 +211,7 @@ def main(argv=None):
         print(f"Added note: {note.principal:,.2f} from {note.investor_id} (id: {note.id})")
 
     elif args.cmd == "valuation" and args.action == "add":
-        store = CapTableStore()
+        store = CapTableStore(source="cli")
         val = Valuation(id=gen_id(), company_id=args.company_id, date=args.date or date.today().isoformat(),
                         fmv_per_share=args.fmv, provider=args.provider, methodology=args.methodology,
                         created_at=__import__("datetime").datetime.now().isoformat())
@@ -215,7 +220,7 @@ def main(argv=None):
         print(f"Added valuation: FMV ${val.fmv_per_share:.4f}/share (id: {val.id})")
 
     elif args.cmd == "ownership":
-        store = CapTableStore()
+        store = CapTableStore(source="cli")
         company_id = args.company_id
         from .records import load_company
         records = load_company(store, company_id)
@@ -239,7 +244,7 @@ def main(argv=None):
 
     elif args.cmd == "scenario":
         from .records import load_company, scenario_holders
-        store = CapTableStore()
+        store = CapTableStore(source="cli")
         records = load_company(store, args.company_id)
         store.close()
         dil_shareholders, total_shares = scenario_holders(records)
@@ -269,7 +274,7 @@ def main(argv=None):
 
     elif args.cmd == "waterfall":
         from .records import load_company, waterfall_holders
-        store = CapTableStore()
+        store = CapTableStore(source="cli")
         records = load_company(store, args.company_id)
         store.close()
         sh_list = waterfall_holders(records)
@@ -283,7 +288,7 @@ def main(argv=None):
             print(f"  {d['name']:<25} {d['type']:<12} {d['shares']:>10,} {d['percentage']:>7.2f}% ${d['proceeds']:>11,.2f}")
 
     elif args.cmd == "vesting":
-        store = CapTableStore()
+        store = CapTableStore(source="cli")
         grants = store.get_grants()
         grant = next((g for g in grants if g["id"] == args.grant_id), None)
         if not grant:
@@ -301,6 +306,15 @@ def main(argv=None):
         print(f"  Total: {g.quantity:,}")
         print(f"  Vested: {result.vested:,}")
         print(f"  Unvested: {result.unvested:,}")
+
+    elif args.cmd == "changes":
+        store = CapTableStore(source="cli")
+        rows = store.get_changes(args.company_id, args.limit)
+        store.close()
+        if not rows:
+            print("No changes recorded.")
+        for row in rows:
+            print(f"  {str(row['changed_at'])[:19]}  {row['source']:<7} {row['action']:<6} {row['entity']:<16} {row['entity_id']}")
 
     elif args.cmd == "web":
         import os

@@ -5,7 +5,7 @@ Two share counts:
 * **Issued**: shares actually outstanding. Restricted stock (RSA), exercised options, and RSUs that have vested
   (settled).
 * **Fully diluted**: issued, plus every outstanding option and SAR, unvested RSUs, and SAFEs and convertible notes
-  as converted.
+  as converted. Preferred stock counts as converted to common: shares x the class's ``conversion_ratio``.
 
 SAFEs and notes convert at their own terms, never at the 409A price (the 409A prices common stock for option grants
 and is far below any round price, so converting at it overstates the investor many times over):
@@ -25,7 +25,7 @@ from typing import Any
 
 from .models import (
     SAFE, ConvertibleNote, EquityGrant, GrantStatus, GrantType, NoteStatus, SAFEStatus, SAFEType, ShareClass,
-    Stakeholder, Valuation,
+    ShareClassType, Stakeholder, Valuation,
 )
 from .vesting import calculate_vested, parse_date
 
@@ -114,7 +114,8 @@ def calculate_ownership(
     """
     vesting_schedules = vesting_schedules or {}
     as_of = parse_date(as_of_date) if as_of_date else date.today()
-    holders = {s.id: {"issued": 0, "options": 0, "units": 0, "convertible": 0, "vested": 0} for s in stakeholders}
+    ratios = {c.id: c.conversion_ratio for c in share_classes if c.type == ShareClassType.PREFERRED and c.conversion_ratio not in (None, 1, 1.0)}
+    holders = {s.id: {"issued": 0, "options": 0, "units": 0, "convertible": 0, "vested": 0, "conversion": 0} for s in stakeholders}
 
     for grant in grants:
         holder = holders.get(grant.stakeholder_id)
@@ -131,6 +132,9 @@ def calculate_ownership(
         if grant.grant_type == GrantType.RSA:
             holder["issued"] += grant.quantity
             holder["vested"] += vested
+            if grant.share_class_id in ratios:
+                # Fully diluted counts preferred as the common it converts into.
+                holder["conversion"] += round(grant.quantity * ratios[grant.share_class_id]) - grant.quantity
         elif grant.grant_type in OPTIONS:
             holder["options"] += grant.quantity
             holder["vested"] += vested
@@ -139,17 +143,17 @@ def calculate_ownership(
             holder["units"] += grant.quantity - vested
             holder["vested"] += vested
 
-    base = sum(h["issued"] + h["options"] + h["units"] for h in holders.values())
+    base = sum(h["issued"] + h["conversion"] + h["options"] + h["units"] for h in holders.values())
     convertibles = convert(safes or [], notes or [], base, as_of, round_price_per_share)
     for entry in convertibles:
         if entry["investor_id"] in holders:
             holders[entry["investor_id"]]["convertible"] += entry["shares"]
 
     def shares(h: dict) -> int:
-        return h["issued"] + (h["options"] + h["units"] + h["convertible"] if fully_diluted else 0)
+        return h["issued"] + (h["conversion"] + h["options"] + h["units"] + h["convertible"] if fully_diluted else 0)
 
     total_issued = sum(h["issued"] for h in holders.values())
-    total_fully_diluted = sum(h["issued"] + h["options"] + h["units"] + h["convertible"] for h in holders.values())
+    total_fully_diluted = sum(h["issued"] + h["conversion"] + h["options"] + h["units"] + h["convertible"] for h in holders.values())
     total = total_fully_diluted if fully_diluted else total_issued
     rows = []
     for s in stakeholders:
@@ -158,6 +162,7 @@ def calculate_ownership(
         rows.append({
             "id": s.id, "name": s.name, "type": s.type.value,
             "issued": h["issued"], "options": h["options"], "unvested_units": h["units"], "as_converted": h["convertible"],
+            "preferred_conversion": h["conversion"],
             "shares": held, "vested": h["vested"],
             "percentage": round(held / total * 100, 2) if total else 0.0,
             "vested_percentage": round(h["vested"] / total * 100, 2) if total else 0.0,
@@ -183,7 +188,6 @@ def exit_holders(stakeholders: list[Stakeholder], share_classes: list[ShareClass
     common stock (restricted stock, exercised options, vested RSUs), outstanding options with their exercise price,
     and SAFEs and notes as preferred holders of their as-converted shares with a 1x preference of their amount."""
     from .dilution import Shareholder
-    from .models import ShareClassType
 
     classes = {c.id: c for c in share_classes}
     names = {s.id: s.name for s in stakeholders}
@@ -204,8 +208,10 @@ def exit_holders(stakeholders: list[Stakeholder], share_classes: list[ShareClass
             schedule = (vesting_schedules or {}).get(grant.vesting_schedule_id) if grant.vesting_schedule_id else None
             quantity = calculate_vested(grant, schedule, as_of.isoformat()).vested
         if cls is not None and cls.type == ShareClassType.PREFERRED:
+            # The preference is on the shares held; converting gives shares x conversion_ratio of common.
             held, pref = preferred.get(grant.stakeholder_id, (0, 0.0))
-            preferred[grant.stakeholder_id] = (held + quantity, pref + quantity * cls.issue_price * cls.liquidation_pref)
+            converted = round(quantity * (cls.conversion_ratio or 1.0))
+            preferred[grant.stakeholder_id] = (held + converted, pref + quantity * cls.issue_price * cls.liquidation_pref)
         else:
             common[grant.stakeholder_id] = common.get(grant.stakeholder_id, 0) + quantity
     holders = [Shareholder(names[sid], shares, "common") for sid, shares in common.items() if shares]
