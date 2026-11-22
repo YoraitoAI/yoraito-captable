@@ -53,6 +53,7 @@ def main(argv=None):
     sc_add.add_argument("--issue-price", type=float, default=0.0, help="preferred: original issue price per share")
     sc_add.add_argument("--liquidation-pref", type=float, default=1.0, help="preferred: liquidation preference multiple")
     sc_add.add_argument("--conversion-ratio", type=float, default=1.0, help="preferred: common shares per preferred share on conversion")
+    sc_add.add_argument("--authorized", type=int, default=0, help="shares the charter authorizes for the class")
 
     # grant
     g = sub.add_parser("grant", help="Manage equity grants")
@@ -365,7 +366,8 @@ def _dispatch_write(args, service) -> bool:
         ("company", "create"): lambda store: service.create_company(store, args.name, args.date, args.jurisdiction),
         ("stakeholder", "add"): lambda store: service.add_stakeholder(store, args.company_id, args.name, args.type, args.email),
         ("share-class", "add"): lambda store: service.add_share_class(store, args.company_id, args.name, args.type, args.par_value,
-                                                                     args.issue_price, args.liquidation_pref, args.conversion_ratio),
+                                                                     args.issue_price, args.liquidation_pref, args.conversion_ratio,
+                                                                     args.authorized),
         ("grant", "issue"): lambda store: service.issue_grant(store, args.company_id, args.stakeholder_id, args.share_class_id,
                                                              args.quantity, args.type, args.date, args.price, args.vesting,
                                                              args.cliff, args.months, args.vesting_start, args.board_approval, args.expires,

@@ -1,0 +1,257 @@
+"""What the web app shows: the dashboard (tasks and snapshot), the health checks, a stakeholder's detail, and the
+cap table as an Excel file. Every number comes from the calculators; this module only arranges them."""
+
+from __future__ import annotations
+
+import io
+import zipfile
+from datetime import date
+from typing import Any
+from xml.sax.saxutils import escape
+
+from .checks import anomaly_findings, compliance_findings
+from .models import GrantStatus
+from .ownership import OPTIONS, positions
+from .records import CompanyRecords, ownership_of
+from .vesting import calculate_vested, parse_date
+
+
+def _months_between(start: date, end: date) -> int:
+    return (end.year - start.year) * 12 + end.month - start.month - (1 if end.day < start.day else 0)
+
+
+def valuation_status(records: CompanyRecords, as_of: date) -> dict[str, Any]:
+    """The latest 409A on or before ``as_of`` and how current it is: current under 9 months, due at 9 to 12, stale
+    over 12 or when a round closed after it, missing when there is none."""
+    dated = sorted((v for v in records.valuations if v.date and parse_date(v.date) <= as_of), key=lambda v: v.date)
+    if not dated:
+        return {"status": "missing", "fmv_per_share": None, "date": None, "age_months": None, "provider": ""}
+    latest = dated[-1]
+    age = _months_between(parse_date(latest.date), as_of)
+    later_round = next((r for r in records.rounds if r.close_date and latest.date < r.close_date <= as_of.isoformat()), None)
+    status = "stale" if age >= 12 or later_round else "due" if age >= 9 else "current"
+    return {"status": status, "fmv_per_share": latest.fmv_per_share, "date": latest.date, "age_months": age,
+            "provider": latest.provider, "after_round": later_round.name if later_round else None}
+
+
+def findings(records: CompanyRecords, as_of: date) -> dict[str, list[dict]]:
+    """The code's checks grouped as Carta does: required fixes (errors), recommended (warnings), and notes."""
+    found = compliance_findings(records, as_of) + anomaly_findings(records, as_of)
+    return {"required": [f for f in found if f["severity"] == "error"],
+            "recommended": [f for f in found if f["severity"] == "warning"],
+            "notes": [f for f in found if f["severity"] not in ("error", "warning")]}
+
+
+def dashboard(records: CompanyRecords, company_id: str, as_of: date) -> dict[str, Any]:
+    ownership = ownership_of(records, company_id, as_of.isoformat())
+    fmv = valuation_status(records, as_of)
+    health = findings(records, as_of)
+    authorized = sum(p["authorized"] for p in ownership["pools"])
+    used = sum(p["authorized"] - p["available"] for p in ownership["pools"])
+    has_options = any(g.grant_type in OPTIONS for g in records.grants)
+    tasks: list[dict] = []
+    if not records.share_classes:
+        tasks.append({"code": "setup-class", "level": "setup", "title": "Add your share classes", "count": None,
+                      "action": "Add class", "href": "#/settings"})
+    if not records.stakeholders:
+        tasks.append({"code": "setup-stakeholder", "level": "setup", "title": "Add the people and funds who hold equity",
+                      "count": None, "action": "Add stakeholder", "href": "#/stakeholders"})
+    if records.share_classes and not records.plans and has_options:
+        tasks.append({"code": "setup-plan", "level": "setup", "title": "Record the equity plan the options come from",
+                      "count": None, "action": "Add plan", "href": "#/settings"})
+    if has_options and fmv["status"] == "missing":
+        tasks.append({"code": "409a-missing", "level": "required", "title": "No 409A valuation is recorded", "count": None,
+                      "action": "Add valuation", "href": "#/valuations"})
+    elif fmv["status"] in ("stale", "due"):
+        why = f"after the {fmv['after_round']} round" if fmv.get("after_round") else f"{fmv['age_months']} months old"
+        tasks.append({"code": "409a-" + fmv["status"], "level": "required" if fmv["status"] == "stale" else "attention",
+                      "title": f"The 409A is {why}", "count": None, "action": "Add valuation", "href": "#/valuations"})
+    unapproved = [f for f in health["recommended"] if f["code"] == "no-board-approval"]
+    if unapproved:
+        tasks.append({"code": "board-approval", "level": "attention", "title": "Grants without a board approval date",
+                      "count": len(unapproved), "action": "Review", "href": "#/health"})
+    if health["required"]:
+        tasks.append({"code": "required-fixes", "level": "required", "title": "Required health fixes",
+                      "count": len(health["required"]), "action": "Fix", "href": "#/health"})
+    for pool in ownership["pools"]:
+        if pool["authorized"] and pool["available"] < pool["authorized"] * 0.1:
+            tasks.append({"code": "pool-low", "level": "attention", "title": f"{pool['name']} has {max(pool['available'], 0):,} shares left",
+                          "count": None, "action": "Open plan", "href": "#/settings"})
+    return {
+        "as_of_date": as_of.isoformat(),
+        "tasks": tasks,
+        "snapshot": {
+            "valuation": fmv,
+            "fully_diluted": ownership["total_fully_diluted"],
+            "issued": ownership["total_issued"],
+            "stakeholders": len(records.stakeholders),
+            "plan_authorized": authorized,
+            "plan_used": used,
+            "plan_utilization": round(used / authorized * 100, 1) if authorized else None,
+            "raised": round(sum(row["raised"] for row in ownership["classes"]), 2),
+        },
+        "health_counts": {key: len(value) for key, value in health.items()},
+    }
+
+
+def stakeholder_detail(records: CompanyRecords, company_id: str, stakeholder_id: str, as_of: date) -> dict[str, Any] | None:
+    """One stakeholder: their row of the cap table, each grant with vesting, issued stock and their transactions."""
+    person = next((s for s in records.stakeholders if s.id == stakeholder_id), None)
+    if person is None:
+        return None
+    ownership = ownership_of(records, company_id, as_of.isoformat())
+    row = next((r for r in ownership["stakeholders"] if r["id"] == stakeholder_id), None)
+    moves, holdings = positions(records.grants, records.issuances, records.transactions, as_of)
+    classes = {c.id: c.name for c in records.share_classes}
+    fmv = valuation_status(records, as_of)["fmv_per_share"]
+    grants = []
+    for grant in records.grants:
+        if grant.stakeholder_id != stakeholder_id:
+            continue
+        schedule = records.vesting_schedules.get(grant.vesting_schedule_id) if grant.vesting_schedule_id else None
+        move = moves.get(grant.id, {"exercised": 0, "cancelled": 0, "repurchased": 0})
+        kept = grant.quantity - move["cancelled"] - move["repurchased"]
+        vested = min(calculate_vested(grant, schedule, as_of.isoformat()).vested, kept) if grant.status == GrantStatus.ACTIVE else 0
+        exercisable = max(vested - move["exercised"], 0) if grant.grant_type in OPTIONS else 0
+        grants.append({"id": grant.id, "type": grant.grant_type.value, "share_class": classes.get(grant.share_class_id, ""),
+                       "quantity": grant.quantity, "grant_date": grant.grant_date, "exercise_price": grant.exercise_price,
+                       "vested": vested, "unvested": max(kept - vested, 0), **move, "exercisable": exercisable,
+                       "cost_to_exercise": round(exercisable * grant.exercise_price, 2),
+                       "value_at_fmv": round(max((fmv or 0) - grant.exercise_price, 0) * exercisable, 2) if fmv else None,
+                       "expiration_date": grant.expiration_date, "board_approval_date": grant.board_approval_date,
+                       "status": grant.status.value, "plan_id": grant.plan_id,
+                       "cliff_months": schedule.cliff_months if schedule else 0,
+                       "vesting_months": schedule.vesting_months if schedule else 0,
+                       "vesting_start": grant.vesting_start or grant.grant_date})
+    stock = []
+    for issuance in records.issuances:
+        held = holdings.get(issuance.id, {}).get(stakeholder_id, 0)
+        if held or issuance.stakeholder_id == stakeholder_id:
+            stock.append({"id": issuance.id, "share_class": classes.get(issuance.share_class_id, ""), "quantity": issuance.quantity,
+                          "held": held, "price_per_share": issuance.price_per_share, "issue_date": issuance.issue_date,
+                          "certificate": issuance.certificate})
+    mine = {g["id"] for g in grants} | {s["id"] for s in stock}
+    transactions = [{"id": t.id, "kind": t.kind.value, "date": t.date, "security_id": t.security_id, "quantity": t.quantity,
+                     "price_per_share": t.price_per_share, "from": t.from_stakeholder_id, "to": t.to_stakeholder_id}
+                    for t in records.transactions if t.security_id in mine or stakeholder_id in (t.from_stakeholder_id, t.to_stakeholder_id)]
+    return {"stakeholder": {"id": person.id, "name": person.name, "type": person.type.value, "email": person.email},
+            "as_of_date": as_of.isoformat(), "row": row, "grants": grants, "stock": stock, "transactions": transactions,
+            "fmv_per_share": fmv}
+
+
+# ---- Excel export (a plain .xlsx written with the standard library) ----------------------------------------------
+
+def _col(index: int) -> str:
+    name = ""
+    index += 1
+    while index:
+        index, rest = divmod(index - 1, 26)
+        name = chr(65 + rest) + name
+    return name
+
+
+def _sheet(rows: list[list[Any]], widths: list[int]) -> str:
+    """One worksheet. A cell is a value or ("=FORMULA", cached value); row 1 is the header (bold)."""
+    out = ['<?xml version="1.0" encoding="UTF-8" standalone="yes"?>',
+           '<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">',
+           '<sheetViews><sheetView workbookViewId="0"><pane ySplit="1" topLeftCell="A2" activePane="bottomLeft" state="frozen"/></sheetView></sheetViews>',
+           "<cols>" + "".join(f'<col min="{i + 1}" max="{i + 1}" width="{w}" customWidth="1"/>' for i, w in enumerate(widths)) + "</cols>",
+           "<sheetData>"]
+    for r, row in enumerate(rows, start=1):
+        cells = []
+        for c, value in enumerate(row):
+            ref = f"{_col(c)}{r}"
+            style = ' s="1"' if r == 1 else ""
+            formula = None
+            if isinstance(value, tuple):
+                formula, value = value
+            if value is None and formula is None:
+                continue
+            if isinstance(value, bool) or not isinstance(value, (int, float)):
+                cells.append(f'<c r="{ref}" t="inlineStr"{style}><is><t>{escape(str(value))}</t></is></c>')
+                continue
+            if r > 1:
+                style = ' s="3"' if formula and "/" in formula else ' s="2"' if isinstance(value, int) or float(value).is_integer() else ' s="4"'
+            body = f"<f>{escape(formula[1:])}</f>" if formula else ""
+            cells.append(f'<c r="{ref}"{style}>{body}<v>{value}</v></c>')
+        out.append(f'<row r="{r}">{"".join(cells)}</row>')
+    out.append("</sheetData></worksheet>")
+    return "".join(out)
+
+
+def _xlsx(sheets: list[tuple[str, str]]) -> bytes:
+    styles = ('<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+              '<styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">'
+              '<numFmts count="1"><numFmt numFmtId="164" formatCode="0.00%"/></numFmts>'
+              '<fonts count="2"><font><sz val="11"/><name val="Calibri"/></font><font><b/><sz val="11"/><name val="Calibri"/></font></fonts>'
+              '<fills count="2"><fill><patternFill patternType="none"/></fill><fill><patternFill patternType="gray125"/></fill></fills>'
+              '<borders count="1"><border/></borders><cellStyleXfs count="1"><xf/></cellStyleXfs>'
+              '<cellXfs count="5"><xf/><xf fontId="1" applyFont="1"/><xf numFmtId="3" applyNumberFormat="1"/>'
+              '<xf numFmtId="164" applyNumberFormat="1"/><xf numFmtId="4" applyNumberFormat="1"/></cellXfs></styleSheet>')
+    names = "".join(f'<sheet name="{escape(name)}" sheetId="{i + 1}" r:id="rId{i + 1}"/>' for i, (name, _) in enumerate(sheets))
+    rels = "".join(f'<Relationship Id="rId{i + 1}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" '
+                   f'Target="worksheets/sheet{i + 1}.xml"/>' for i in range(len(sheets)))
+    rels += (f'<Relationship Id="rId{len(sheets) + 1}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" '
+             'Target="styles.xml"/>')
+    overrides = "".join(f'<Override PartName="/xl/worksheets/sheet{i + 1}.xml" '
+                        'ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>' for i in range(len(sheets)))
+    buffer = io.BytesIO()
+    with zipfile.ZipFile(buffer, "w", zipfile.ZIP_DEFLATED) as z:
+        z.writestr("[Content_Types].xml",
+                   '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">'
+                   '<Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>'
+                   '<Default Extension="xml" ContentType="application/xml"/>'
+                   '<Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/>'
+                   '<Override PartName="/xl/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.styles+xml"/>'
+                   f"{overrides}</Types>")
+        z.writestr("_rels/.rels",
+                   '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">'
+                   '<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="xl/workbook.xml"/>'
+                   "</Relationships>")
+        z.writestr("xl/workbook.xml",
+                   '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" '
+                   f'xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheets>{names}</sheets>'
+                   '<calcPr fullCalcOnLoad="1"/></workbook>')
+        z.writestr("xl/_rels/workbook.xml.rels",
+                   '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">'
+                   f"{rels}</Relationships>")
+        z.writestr("xl/styles.xml", styles)
+        for i, (_, xml) in enumerate(sheets):
+            z.writestr(f"xl/worksheets/sheet{i + 1}.xml", xml)
+    return buffer.getvalue()
+
+
+def captable_xlsx(records: CompanyRecords, company_id: str, company_name: str, as_of: date,
+                  include_unallocated_pool: bool = False) -> bytes:
+    """The cap table on ``as_of`` by class and by stakeholder. Percentages and totals are Excel formulas over the
+    share counts, with the computed values cached so the file reads the same in any viewer."""
+    ownership = ownership_of(records, company_id, as_of.isoformat(), True, None, include_unallocated_pool)
+    classes = ownership["classes"]
+    n = len(classes)
+    total_row = n + 2
+    by_class: list[list[Any]] = [["Class", "Authorized", "Outstanding", "Outstanding %", "Fully diluted", "Fully diluted %", "Raised"]]
+    for i, row in enumerate(classes, start=2):
+        stock = row["kind"] == "stock"
+        by_class.append([row["name"], row["authorized"] or None, row["outstanding"] if stock else None,
+                         (f"=C{i}/C{total_row}", row["outstanding_percentage"] / 100) if stock else None,
+                         row["fully_diluted"], (f"=E{i}/E{total_row}", row["fully_diluted_percentage"] / 100), row["raised"] or None])
+    by_class.append(["Total", None, (f"=SUM(C2:C{total_row - 1})", ownership["total_issued"]), None,
+                     (f"=SUM(E2:E{total_row - 1})", ownership["total_fully_diluted"]), None,
+                     (f"=SUM(G2:G{total_row - 1})", round(sum(r["raised"] for r in classes), 2))])
+    by_class.append([])
+    by_class.append([f"{company_name}, as of {as_of.isoformat()}"
+                     + ("; fully diluted includes the available pool" if include_unallocated_pool else "")])
+
+    people = ownership["stakeholders"]
+    last = len(people) + 1
+    by_holder: list[list[Any]] = [["Stakeholder", "Type", "Outstanding", "Options and awards", "As converted", "Fully diluted",
+                                   "Fully diluted %", "Vested", "Holdings"]]
+    for i, row in enumerate(people, start=2):
+        by_holder.append([row["name"], row["type"], row["issued"], row["options"] + row["unvested_units"],
+                          row["as_converted"] + row["preferred_conversion"], row["shares"],
+                          (f"=F{i}/F{last + 1}", row["percentage"] / 100), row["vested"],
+                          ", ".join(f"{k} {v:,}" for k, v in row.get("holdings", {}).items())])
+    by_holder.append(["Total", None, (f"=SUM(C2:C{last})", ownership["total_issued"]), None, None,
+                      (f"=SUM(F2:F{last})", ownership["total"]), None, None, None])
+    return _xlsx([("By class", _sheet(by_class, [38, 14, 14, 14, 16, 16, 16])),
+                  ("By stakeholder", _sheet(by_holder, [30, 12, 14, 18, 14, 16, 16, 14, 40]))])

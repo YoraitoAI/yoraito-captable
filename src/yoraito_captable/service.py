@@ -161,7 +161,8 @@ def add_stakeholder(store: CapTableStore, company_id: str, name: str, type: str 
 
 
 def add_share_class(store: CapTableStore, company_id: str, name: str, type: str = "common", par_value: float = 0.0001,
-                    issue_price: float = 0.0, liquidation_pref: float = 1.0, conversion_ratio: float = 1.0) -> ShareClass:
+                    issue_price: float = 0.0, liquidation_pref: float = 1.0, conversion_ratio: float = 1.0,
+                    authorized_shares: int = 0) -> ShareClass:
     get_company(store, company_id)
     name = " ".join((name or "").split())
     if not name:
@@ -172,9 +173,10 @@ def add_share_class(store: CapTableStore, company_id: str, name: str, type: str 
     _positive(issue_price, "issue price", allow_zero=True)
     _positive(liquidation_pref, "liquidation preference", allow_zero=True)
     _positive(conversion_ratio, "conversion ratio")
+    _positive(authorized_shares, "authorized shares", allow_zero=True)
     share_class = ShareClass(id=new_id(), company_id=company_id, name=name, type=_choice(ShareClassType, type, "share class type"),
                              par_value=par_value, issue_price=issue_price, liquidation_pref=liquidation_pref,
-                             conversion_ratio=conversion_ratio, created_at=_now())
+                             conversion_ratio=conversion_ratio, created_at=_now(), authorized_shares=int(authorized_shares or 0))
     store.save_share_class(share_class)
     return share_class
 

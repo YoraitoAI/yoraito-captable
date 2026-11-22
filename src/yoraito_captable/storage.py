@@ -113,6 +113,7 @@ class CapTableStore:
         self.conn.execute("ALTER TABLE share_classes ADD COLUMN IF NOT EXISTS issue_price DOUBLE DEFAULT 0.0")
         self.conn.execute("ALTER TABLE convertible_notes ADD COLUMN IF NOT EXISTS issue_date VARCHAR DEFAULT ''")
         self.conn.execute("ALTER TABLE equity_grants ADD COLUMN IF NOT EXISTS plan_id VARCHAR")
+        self.conn.execute("ALTER TABLE share_classes ADD COLUMN IF NOT EXISTS authorized_shares BIGINT DEFAULT 0")
         self.conn.execute("""
             CREATE TABLE IF NOT EXISTS equity_plans (
                 id VARCHAR PRIMARY KEY, company_id VARCHAR NOT NULL, name VARCHAR NOT NULL,
@@ -212,6 +213,7 @@ class CapTableStore:
               sc.conversion_ratio, sc.dividend_rate, sc.voting_rights, sc.anti_dilution, sc.created_at or None, sc.issue_price,
               sc.company_id, sc.name, sc.type.value, sc.par_value, sc.liquidation_pref,
               sc.conversion_ratio, sc.dividend_rate, sc.voting_rights, sc.anti_dilution, sc.issue_price])
+        self.conn.execute("UPDATE share_classes SET authorized_shares = ? WHERE id = ?", [sc.authorized_shares, sc.id])
         self.record_change("saved", "share_class", sc.id, sc.company_id, sc)
 
     def save_grant(self, g: EquityGrant):

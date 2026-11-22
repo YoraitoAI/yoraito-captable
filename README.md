@@ -84,7 +84,14 @@ yoraito-captable-mcp
 - **Transactions** — exercise, cancel, expire, repurchase and transfer, each dated; cancelling stops vesting and returns plan shares to the pool
 - **Compliance and anomaly checks** — done by code: options without a current 409A or below FMV, ISOs to non-employees, missing board approvals, expired grants still active, SAFEs without terms
 - **DuckDB storage** — local, no database setup (`~/.yoraito/captable/data.duckdb`); one process writes at a time
-- **Web UI** — create companies, view ownership
+- **Web UI** (`yoraito-captable-web`, localhost only):
+  - **Dashboard:** tasks (409A missing, due or stale; grants without board approval; required fixes; a plan nearly used up) and a snapshot (FMV and its age, fully diluted, plan use, stakeholders, raised).
+  - **Cap table** by class and by stakeholder on any date, optionally with the available pool, and an Excel export with formulas.
+  - **Stakeholder pages** with vesting, cost to exercise and transactions.
+  - **Forms** for every record: grants, stock, SAFEs, notes, exercises, transfers, valuations, classes, plans and rounds. They go through the same checks as the CLI.
+  - **Health checks** split into required and recommended.
+  - **Change log.**
+  - Light and dark themes, and nothing loaded from the internet.
 - **MCP server** — 20 tools for AI agents, including `captable_list` and `captable_record_transaction`; tools that change the cap table are marked as writes
 - **CLI** — full command-line interface
 - **AI notes** (optional) — grant-size proposals, extra compliance and anomaly notes, scenario explanations
