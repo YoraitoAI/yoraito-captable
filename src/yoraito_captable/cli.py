@@ -222,6 +222,13 @@ def main(argv=None):
     tpl = sub.add_parser("import-template", help="Write the import workbook template")
     tpl.add_argument("file", nargs="?", default="cap-table-import-template.xlsx")
 
+    rep = sub.add_parser("report", help="Write a report as .xlsx: captable, ledger, vesting or stakeholders")
+    rep.add_argument("company_id")
+    rep.add_argument("name", choices=["captable", "ledger", "vesting", "stakeholders"])
+    rep.add_argument("file")
+    rep.add_argument("--date", default="")
+    rep.add_argument("--include-pool", action="store_true")
+
     rm = sub.add_parser("round-model", help="Model a priced round: price, conversions, pool top-up, before and after")
     rm.add_argument("company_id")
     rm.add_argument("--investment", type=float, required=True)
@@ -286,6 +293,19 @@ def main(argv=None):
     try:
         if args.cmd == "draft":
             _draft_command(args)
+            return
+        if args.cmd == "report":
+            from .records import load_company
+            from .reports import report_xlsx
+            store = CapTableStore(source="cli")
+            try:
+                company = service.get_company(store, args.company_id)
+                records = load_company(store, args.company_id)
+            finally:
+                store.close()
+            on = parse_date(args.date) if args.date else date.today()
+            Path(args.file).write_bytes(report_xlsx(args.name, records, args.company_id, company.name, on, args.include_pool))
+            print(f"Wrote {args.file} ({args.name}, as of {on.isoformat()})")
             return
         if args.cmd == "round-model":
             _round_model_command(args)

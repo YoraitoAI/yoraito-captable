@@ -487,6 +487,29 @@ def company_save_scenario(company_id: str, body: dict):
     return _json(asdict(_call(service.save_scenario, body, company_id=company_id)))
 
 
+# ---- reports -------------------------------------------------------------------------------------------------------
+
+@app.get("/api/reports")
+def list_reports():
+    from yoraito_captable.reports import REPORTS
+    return [{"name": key, "title": title, "description": description} for key, (title, description) in REPORTS.items()]
+
+
+@app.get("/api/companies/{company_id}/reports/{name}.xlsx")
+def company_report(company_id: str, name: str, as_of_date: str = "", include_unallocated_pool: bool = False):
+    """A report as an Excel workbook on a date: captable, ledger, vesting or stakeholders."""
+    from fastapi.responses import Response
+    from yoraito_captable.reports import REPORTS, report_xlsx
+    if name not in REPORTS:
+        raise HTTPException(status_code=404, detail=f"no report named {name!r}")
+    company, records = _company_records(company_id)
+    as_of = _as_of(as_of_date)
+    data = report_xlsx(name, records, company_id, company.name, as_of, include_unallocated_pool)
+    safe = "".join(ch if ch.isalnum() or ch in "-_" else "-" for ch in company.name).strip("-") or "company"
+    return Response(content=data, media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                    headers={"Content-Disposition": f'attachment; filename="{safe}-{name}-{as_of.isoformat()}.xlsx"'})
+
+
 @app.get("/api/health")
 def health():
     return {"status": "ok", "port": int(os.environ.get("YORAITO_PORT", DEFAULT_PORT))}

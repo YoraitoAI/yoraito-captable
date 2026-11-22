@@ -41,6 +41,9 @@ yoraito-captable import-template cap-table.xlsx
 yoraito-captable import <company_id> cap-table.xlsx
 yoraito-captable import <company_id> cap-table.xlsx --commit
 
+# Reports as .xlsx on any date: captable, ledger (every security and transaction), vesting (every vesting date), stakeholders
+yoraito-captable report <company_id> ledger ledger.xlsx --date 2026-12-31
+
 # Model a priced round on the live cap table (SAFEs and notes convert, pool topped up in the pre-money), and an exit after it
 yoraito-captable round-model <company_id> --investment 2000000 --pre-money 8000000 --pool 10 --exit 50000000
 
@@ -134,6 +137,7 @@ yoraito-captable-mcp
     - an impact panel: plan available, fully diluted, and each holder's % before and after;
     - Issue, which issues every grant or none.
   - **Change log.**
+  - **Reports:** the cap table, securities ledger, vesting schedule and stakeholders, as .xlsx on any date.
   - Light and dark themes, and nothing loaded from the internet.
 - **MCP server** — 21 tools for AI agents, including `captable_list`, `captable_record_transaction` and `captable_check_grants` (checks proposed grants and shows the impact without issuing them); tools that change the cap table are marked as writes
 - **CLI** — full command-line interface
