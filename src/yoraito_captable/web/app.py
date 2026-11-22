@@ -42,13 +42,14 @@ def list_companies():
 
 @app.post("/api/companies")
 def create_company(name: str = Form(...), incorporation_date: str = Form(""), jurisdiction: str = Form("US")):
-    import uuid
-    from datetime import datetime
+    from yoraito_captable import service
     store = CapTableStore(source="web")
-    company = Company(id=str(uuid.uuid4())[:8], name=name, incorporation_date=incorporation_date,
-                      jurisdiction=jurisdiction, created_at=datetime.now().isoformat())
-    store.save_company(company)
-    store.close()
+    try:
+        company = service.create_company(store, name, incorporation_date, jurisdiction)
+    except service.CapTableError as error:
+        raise HTTPException(status_code=400, detail=str(error)) from None
+    finally:
+        store.close()
     return JSONResponse(content={"id": company.id, "name": company.name})
 
 
