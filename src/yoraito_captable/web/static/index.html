@@ -197,6 +197,7 @@ textarea { width: 100%; min-height: 110px; padding: 8px; border: 1px solid var(-
       <a href="#/activity" data-page="activity">Activity</a>
       <hr>
       <a href="#/settings" data-page="settings">Classes, plans and rounds</a>
+      <a href="#/import" data-page="import">Import</a>
     </nav>
   </aside>
   <main class="main" id="main" tabindex="-1"></main>
@@ -598,6 +599,30 @@ async function draftEditor(main, draftId) {
   };
 }
 
+pages.import = async main => {
+  main.innerHTML = `<p class="lead">Load an existing cap table from a workbook: one sheet per kind of record (classes, stakeholders, plans, valuations, rounds, stock, grants, SAFEs, notes), with rows referring to each other by name. Preview first: nothing is saved until every row passes, and then everything is saved at once.</p>
+    <div class="stack"><section class="panel"><div class="body"><form class="f" id="impform">
+      <div class="field"><label for="impfile">Workbook (.xlsx) or one sheet (.csv) <span class="req">*</span></label><input id="impfile" name="file" type="file" accept=".xlsx,.csv" required></div>
+      <div class="field"><label for="impsheet">For a .csv, which sheet</label><select id="impsheet" name="sheet"><option value=""></option>${["Share classes", "Stakeholders", "Equity plans", "Valuations", "Rounds", "Stock", "Grants", "SAFEs", "Notes"].map(x => `<option>${x}</option>`).join("")}</select></div>
+      <div class="actions"><button class="btn" type="submit">Preview</button><button class="btn primary" type="button" id="impgo" disabled>Import</button><a class="btn" href="/api/import/template.xlsx">Download the template</a></div>
+    </form></div></section><div id="impout"></div></div>`;
+  const send = async commit => {
+    const f = $("#impfile").files[0]; if (!f) { toast("Choose a file first"); return null; }
+    const fd = new FormData(); fd.append("file", f); fd.append("sheet", $("#impsheet").value); fd.append("commit", commit ? "true" : "false");
+    return api(`/api/companies/${cid()}/import`, { method: "POST", body: fd });
+  };
+  const show = r => {
+    const rows = r.sheets.map(s => `<tr><td>${esc(s.sheet)}</td><td class="n">${n(s.rows)}</td><td class="n">${n(s.added)}</td><td>${s.problems.map(p => `<span style="color:var(--required);display:block">Row ${p.row}: ${p.errors.map(esc).join("; ")}</span>`).join("") || '<span class="badge ok">OK</span>'}</td></tr>`);
+    const res = r.result ? `<div class="totals" style="margin:14px 16px"><div><span>Outstanding</span><strong>${n(r.result.outstanding)}</strong></div><div><span>Fully diluted</span><strong>${n(r.result.fully_diluted)}</strong></div><div><span>Holders</span><strong>${n(r.result.stakeholders)}</strong></div></div>` : "";
+    $("#impout").innerHTML = `<section class="panel"><header><h2>${r.imported ? "Imported" : "Preview"}</h2>${r.ok ? `<span class="badge ok">${r.imported ? "Saved" : "No errors"}</span>` : `<span class="badge required">${r.errors} error${r.errors > 1 ? "s" : ""}, nothing saved</span>`}</header>${table([{ label: "Sheet" }, { label: "Rows", n: 1 }, { label: r.imported ? "Added" : "Would add", n: 1 }, { label: "Problems" }], rows, "No known sheets.")}${r.unknown_sheets.length ? `<div class="body muted">Not read (unknown sheet names): ${r.unknown_sheets.map(esc).join(", ")}</div>` : ""}${res}</section>`;
+  };
+  $("#impform").onsubmit = async e => { e.preventDefault(); try { const r = await send(false); if (r) { show(r); $("#impgo").disabled = !r.ok; } } catch (err) { $("#impout").innerHTML = `<div class="formerr" role="alert">${esc(err.message)}</div>`; } };
+  $("#impgo").onclick = async () => {
+    if (!confirm("Import these records into the cap table?")) return;
+    try { const r = await send(true); show(r); $("#impgo").disabled = true; if (r.imported) toast("Imported"); } catch (err) { toast(err.message); }
+  };
+};
+
 pages.valuations = async main => {
   main.innerHTML = skeleton(4);
   const { valuations } = await lists("valuations");
@@ -685,7 +710,7 @@ pages.settings = async main => {
 };
 
 /* ---------- shell ---------- */
-const titles = { issue: "Issue equity", dashboard: "Dashboard", captable: "Cap table", stakeholders: "Stakeholders", securities: "Securities", valuations: "Valuations (409A)", health: "Health checks", activity: "Activity", settings: "Classes, plans and rounds" };
+const titles = { import: "Import a cap table", issue: "Issue equity", dashboard: "Dashboard", captable: "Cap table", stakeholders: "Stakeholders", securities: "Securities", valuations: "Valuations (409A)", health: "Health checks", activity: "Activity", settings: "Classes, plans and rounds" };
 function setTitle(text) { const h = $("#title"); if (h) h.textContent = text; document.title = `${text} · yoraito-captable`; }
 
 function welcome(main) {

@@ -214,6 +214,14 @@ def main(argv=None):
     tr.add_argument("--from", dest="from_stakeholder", default="")
     tr.add_argument("--note", default="")
 
+    imp = sub.add_parser("import", help="Load a cap table from the import workbook (.xlsx) or one .csv; previews unless --commit")
+    imp.add_argument("company_id")
+    imp.add_argument("file")
+    imp.add_argument("--sheet", default="", help="for a .csv: which sheet it is (Stakeholders, Stock, Grants...)")
+    imp.add_argument("--commit", action="store_true", help="save the import; only when every row passes")
+    tpl = sub.add_parser("import-template", help="Write the import workbook template")
+    tpl.add_argument("file", nargs="?", default="cap-table-import-template.xlsx")
+
     dr = sub.add_parser("draft", help="Issue equity in drafts: load grants, check them, then issue them all")
     dr_sub = dr.add_subparsers(dest="action")
     dr_new = dr_sub.add_parser("create", help="Start a draft")
@@ -252,6 +260,9 @@ def main(argv=None):
     try:
         if args.cmd == "draft":
             _draft_command(args)
+            return
+        if args.cmd in ("import", "import-template"):
+            _import_command(args)
             return
         if _dispatch_write(args, service):
             return
@@ -377,6 +388,43 @@ def main(argv=None):
 
     else:
         parser.print_help()
+
+
+def _import_command(args) -> None:
+    from . import importer
+    if args.cmd == "import-template":
+        Path(args.file).write_bytes(importer.template_xlsx())
+        print(f"Wrote {args.file}")
+        return
+    path = Path(args.file)
+    if path.suffix.lower() == ".csv":
+        if not importer._sheet_for(args.sheet):
+            raise SystemExit("Error: a .csv holds one kind of record; give --sheet (for example --sheet Grants)")
+        workbook = importer.read_csv(path.read_text(encoding="utf-8-sig"), importer._sheet_for(args.sheet))
+    else:
+        workbook = importer.read_xlsx(path.read_bytes())
+    store = CapTableStore(source="cli")
+    try:
+        outcome = importer.preview(store, args.company_id, workbook, commit=args.commit)
+    finally:
+        store.close()
+    for sheet in outcome["sheets"]:
+        print(f"  {sheet['sheet']:<14} {sheet['added']:>4} of {sheet['rows']} row(s)")
+        for problem in sheet["problems"]:
+            for message in problem["errors"]:
+                print(f"    row {problem['row']}: {message}")
+    for name in outcome["unknown_sheets"]:
+        print(f"  Sheet {name!r} was not read: its name is not one of the template's")
+    if outcome["ok"]:
+        result = outcome["result"]
+        print(f"  Result: {result['outstanding']:,} outstanding, {result['fully_diluted']:,} fully diluted, {result['stakeholders']} holder(s)")
+    if outcome["imported"]:
+        print("Imported.")
+    elif outcome["ok"]:
+        print("No errors. Nothing saved yet; run again with --commit to import.")
+    else:
+        print(f"{outcome['errors']} error(s). Nothing was saved.")
+        raise SystemExit(1)
 
 
 def _draft_command(args) -> None:
