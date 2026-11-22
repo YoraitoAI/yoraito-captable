@@ -193,6 +193,7 @@ textarea { width: 100%; min-height: 110px; padding: 8px; border: 1px solid var(-
       <a href="#/issue" data-page="issue">Issue equity</a>
       <a href="#/securities" data-page="securities">Securities</a>
       <a href="#/valuations" data-page="valuations">Valuations (409A)</a>
+      <a href="#/scenarios" data-page="scenarios">Scenarios</a>
       <a href="#/compliance" data-page="compliance">Compliance</a>
       <a href="#/health" data-page="health">Health checks <span class="count" id="health-count" hidden></span></a>
       <a href="#/activity" data-page="activity">Activity</a>
@@ -651,6 +652,50 @@ pages.compliance = async main => {
   </div>`;
 };
 
+pages.scenarios = async (main, tab = "round") => {
+  main.innerHTML = skeleton(4);
+  const saved = await api(`/api/companies/${cid()}/scenarios`);
+  const params = state.scenario || (saved[0] && saved[0].parameters) || { investment: 2000000, pre_money: 8000000, pool_percent: 10, exit_value: 50000000 };
+  main.innerHTML = `<nav class="tabs"><a href="#/scenarios/round"${tab === "round" ? ' aria-current="page"' : ""}>Priced round</a><a href="#/scenarios/exit"${tab === "exit" ? ' aria-current="page"' : ""}>Exit waterfall</a></nav>
+    <div class="grid2"><section class="panel"><header><h2>${tab === "round" ? "Round" : "Exit"}</h2></header><div class="body" id="scform"></div></section>
+    <section class="panel"><header><h2>Saved</h2></header>${table([{ label: "Name" }, { label: "Investment", n: 1 }, { label: "Pre-money", n: 1 }, { label: "Pool %", n: 1 }], saved.map((s, i) => `<tr class="link" data-i="${i}"><td>${esc(s.name)}</td><td class="n">${money(s.parameters.investment)}</td><td class="n">${money(s.parameters.pre_money)}</td><td class="n">${s.parameters.pool_percent}</td></tr>`), "Nothing saved yet.")}</section></div>
+    <div id="scout" style="margin-top:20px"></div>`;
+  main.querySelectorAll("tr.link").forEach(tr => tr.onclick = () => { state.scenario = saved[+tr.dataset.i].parameters; render(); });
+  const roundFields = [
+    { name: "investment", label: "New money", type: "number", step: "any", min: 0, value: params.investment, required: tab === "round", help: tab === "exit" ? "Leave empty for the exit today" : "" },
+    { name: "pre_money", label: "Pre-money valuation", type: "number", step: "any", min: 0, value: params.pre_money, required: tab === "round" },
+    { name: "pool_percent", label: "Pool after the round, % of post-money", type: "number", step: "any", min: 0, value: params.pool_percent, help: "The top-up is in the pre-money, so it dilutes holders today, not the new investor" },
+    { name: "exit_value", label: "Exit value", type: "number", step: "any", min: 0, value: params.exit_value, required: tab === "exit" },
+  ];
+  const fields = tab === "round" ? roundFields : [roundFields[3], roundFields[0], roundFields[1], roundFields[2]];
+  const extra = '<input id="scname" placeholder="Name to save as" aria-label="Scenario name" style="padding:7px 8px;border:1px solid var(--line-strong);border-radius:var(--radius);background:var(--surface)"><button class="btn" type="button" id="scsave">Save</button>';
+  const f = form(fields, tab === "round" ? "Model the round" : "Work out the payouts", async v => {
+    state.scenario = { ...params, ...v };
+    if (tab === "round") showRound(await post(`/api/companies/${cid()}/round-model`, { ...v, as_of_date: state.asOf }));
+    else showExit(await post(`/api/companies/${cid()}/waterfall`, { ...v, as_of_date: state.asOf }), v);
+  }, extra);
+  $("#scform", main).append(f);
+  $("#scsave", main).onclick = async () => {
+    const name = $("#scname").value.trim(); if (!name) { toast("Give the scenario a name"); return; }
+    const v = Object.fromEntries(fields.map(x => [x.name, Number(f.elements[x.name].value || 0)]));
+    try { await post(`/api/companies/${cid()}/scenarios`, { name, ...v }); toast("Scenario saved"); state.scenario = v; render(); } catch (e) { toast(e.message); }
+  };
+  const showRound = r => {
+    const rows = r.holders.map(h => `<tr${h.type === "investor" || h.type === "pool" ? ' class="sub"' : ""}><td>${esc(h.name)}</td><td class="n">${n(h.shares_today)}</td><td class="n">${pct(h.percentage_today)}</td><td class="n">${n(h.shares_after)}</td><td class="n">${pct(h.percentage_after)}</td><td class="n">${h.shares_today ? (h.percentage_after - h.percentage_today).toFixed(2) + " pts" : ""}</td></tr>`);
+    const conv = r.conversions.map(c => `<tr><td>${esc(c.kind.toUpperCase())} ${esc(c.investor)}</td><td class="n">${money(c.amount)}</td><td class="n">${c.conversion_price ? price(c.conversion_price) : ""}</td><td class="n">${n(c.shares)}</td></tr>`);
+    $("#scout").innerHTML = `<div class="totals"><div><span>Price per share</span><strong>${price(r.price_per_share)}</strong></div><div><span>Post-money</span><strong>${money(r.post_money)}</strong></div><div><span>New money shares</span><strong>${n(r.new_money_shares)}</strong></div><div><span>Pool top-up</span><strong>${n(r.pool_top_up)}</strong></div><div><span>Post-money shares</span><strong>${n(r.post_money_shares)}</strong></div></div>
+      <div class="stack"><section class="panel"><header><h2>Today and after the round</h2><span class="muted">Fully diluted</span></header>${table([{ label: "Holder" }, { label: "Today", n: 1 }, { label: "%", n: 1 }, { label: "After", n: 1 }, { label: "%", n: 1 }, { label: "Change", n: 1 }], rows, "")}</section>
+      ${conv.length ? `<section class="panel"><header><h2>SAFEs and notes converting</h2></header>${table([{ label: "Security" }, { label: "Amount", n: 1 }, { label: "Price", n: 1 }, { label: "Shares", n: 1 }], conv, "")}</section>` : ""}</div>`;
+  };
+  const showExit = (w, v) => {
+    const rows = w.distribution.map(d => `<tr><td>${esc(d.name)}</td><td>${esc(d.type)}</td><td class="n">${n(d.shares)}</td><td class="n">${d.preference ? money(d.preference) : ""}</td><td>${d.type === "preferred" ? (d.converted ? "Converts" : "Takes preference") : ""}</td><td class="n">${money(d.proceeds) || "$0"}</td><td class="n">${d.per_share ? price(d.per_share) : ""}</td></tr>`);
+    const paid = w.distribution.reduce((a, d) => a + d.proceeds, 0);
+    $("#scout").innerHTML = `<div class="totals"><div><span>Exit value</span><strong>${money(w.total_proceeds)}</strong></div><div><span>Price per common share</span><strong>${price(w.price_per_common_share)}</strong></div><div><span>Paid out</span><strong>${money(paid)}</strong></div><div><span>Basis</span><strong>${v.investment ? "After the round" : "Today"}</strong></div></div>
+      <section class="panel"><header><h2>Who gets what</h2><span class="muted">Non-participating preferences, paid pari passu; options net of exercise price</span></header>${table([{ label: "Holder" }, { label: "Type" }, { label: "Shares", n: 1 }, { label: "Preference", n: 1 }, { label: "" }, { label: "Proceeds", n: 1 }, { label: "Per share", n: 1 }], rows, "No holders.")}</section>`;
+  };
+  f.requestSubmit();
+};
+
 pages.valuations = async main => {
   main.innerHTML = skeleton(4);
   const { valuations } = await lists("valuations");
@@ -738,7 +783,7 @@ pages.settings = async main => {
 };
 
 /* ---------- shell ---------- */
-const titles = { compliance: "Compliance", import: "Import a cap table", issue: "Issue equity", dashboard: "Dashboard", captable: "Cap table", stakeholders: "Stakeholders", securities: "Securities", valuations: "Valuations (409A)", health: "Health checks", activity: "Activity", settings: "Classes, plans and rounds" };
+const titles = { scenarios: "Scenarios", compliance: "Compliance", import: "Import a cap table", issue: "Issue equity", dashboard: "Dashboard", captable: "Cap table", stakeholders: "Stakeholders", securities: "Securities", valuations: "Valuations (409A)", health: "Health checks", activity: "Activity", settings: "Classes, plans and rounds" };
 function setTitle(text) { const h = $("#title"); if (h) h.textContent = text; document.title = `${text} · yoraito-captable`; }
 
 function welcome(main) {

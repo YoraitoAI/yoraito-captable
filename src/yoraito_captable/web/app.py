@@ -418,6 +418,75 @@ def company_form_3921(company_id: str, year: int):
                     headers={"Content-Disposition": f'attachment; filename="{safe}-form-3921-{year}.xlsx"'})
 
 
+# ---- scenarios: a priced round and the exit waterfall ---------------------------------------------------------------
+
+def _round_inputs(body: dict) -> dict | None:
+    if not body.get("investment"):
+        return None
+    try:
+        return {"investment": float(body["investment"]), "pre_money": float(body["pre_money"]),
+                "pool_percent": float(body.get("pool_percent") or 0)}
+    except (KeyError, TypeError, ValueError):
+        raise HTTPException(status_code=400, detail="a round needs investment, pre_money and optionally pool_percent as numbers") from None
+
+
+@app.post("/api/companies/{company_id}/round-model")
+def company_round_model(company_id: str, body: dict):
+    """A priced round on today's cap table: price, new shares, pool top-up, conversions, and each holder before and
+    after. With ``exit_value``, also the waterfall after the round. Nothing is saved."""
+    from yoraito_captable.rounds import model_round, waterfall
+    _, records = _company_records(company_id)
+    inputs = _round_inputs(body)
+    if inputs is None:
+        raise HTTPException(status_code=400, detail="investment is required")
+    as_of = _as_of(body.get("as_of_date", "")).isoformat()
+    try:
+        result = model_round(records, as_of=as_of, **inputs)
+        if body.get("exit_value"):
+            result["waterfall"] = waterfall(records, float(body["exit_value"]), as_of, result)
+    except ValueError as error:
+        raise HTTPException(status_code=400, detail=str(error)) from None
+    return _json(result)
+
+
+@app.post("/api/companies/{company_id}/waterfall")
+def company_waterfall(company_id: str, body: dict):
+    """Proceeds of an exit of ``exit_value`` today, or after a round when ``investment`` and ``pre_money`` are given."""
+    from yoraito_captable.rounds import model_round, waterfall
+    _, records = _company_records(company_id)
+    as_of = _as_of(body.get("as_of_date", "")).isoformat()
+    inputs = _round_inputs(body)
+    try:
+        model = model_round(records, as_of=as_of, **inputs) if inputs else None
+        return _json(waterfall(records, float(body.get("exit_value") or 0), as_of, model))
+    except ValueError as error:
+        raise HTTPException(status_code=400, detail=str(error)) from None
+
+
+@app.get("/api/companies/{company_id}/scenarios")
+def company_scenarios(company_id: str):
+    from yoraito_captable import service
+    store = CapTableStore(source="web")
+    try:
+        service.get_company(store, company_id)
+        rows = store.get_scenarios(company_id)
+    except service.CapTableError as error:
+        raise HTTPException(status_code=404, detail=str(error)) from None
+    finally:
+        store.close()
+    for row in rows:
+        row["parameters"] = json.loads(row["parameters"]) if isinstance(row["parameters"], str) else row["parameters"]
+    return _json(sorted(rows, key=lambda r: str(r["created_at"]), reverse=True))
+
+
+@app.post("/api/companies/{company_id}/scenarios")
+def company_save_scenario(company_id: str, body: dict):
+    """Save a named round (its inputs); a scenario with the same name is replaced."""
+    from dataclasses import asdict
+    from yoraito_captable import service
+    return _json(asdict(_call(service.save_scenario, body, company_id=company_id)))
+
+
 @app.get("/api/health")
 def health():
     return {"status": "ok", "port": int(os.environ.get("YORAITO_PORT", DEFAULT_PORT))}

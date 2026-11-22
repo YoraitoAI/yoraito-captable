@@ -41,6 +41,9 @@ yoraito-captable import-template cap-table.xlsx
 yoraito-captable import <company_id> cap-table.xlsx
 yoraito-captable import <company_id> cap-table.xlsx --commit
 
+# Model a priced round on the live cap table (SAFEs and notes convert, pool topped up in the pre-money), and an exit after it
+yoraito-captable round-model <company_id> --investment 2000000 --pre-money 8000000 --pool 10 --exit 50000000
+
 # Compliance: ISO $100K limit, Rule 701, 409A age, Form 3921 data
 yoraito-captable compliance <company_id>
 yoraito-captable form3921 <company_id> 2026 form-3921-2026.xlsx
@@ -96,6 +99,13 @@ yoraito-captable-mcp
 - **SAFE tracking** — pre-money and post-money, cap, discount; converted at their own terms (the MFN flag is stored, not applied)
 - **Convertible notes** — principal plus simple interest from the issue date, cap, discount
 - **409A valuations** — FMV tracking; option grants checked against them
+- **Round modeling** — a priced round on the live cap table:
+  - SAFEs and notes convert at their cap or discount;
+  - the pool is topped up to a % of post-money;
+  - everything is solved in the pre-money;
+  - each holder is shown before and after, plus the waterfall after the round.
+
+  This is on the Scenarios page, with saved scenarios, `round-model` and MCP `captable_model_round`.
 - **Dilution modeling** — priced rounds with the new option pool in the pre-money
 - **Exit waterfall** — non-participating liquidation preferences (pari passu), conversion when it pays more, options net of exercise price
 - **Ownership summary** — issued and fully diluted shares, vested shares, on any date (grants, issuances and transactions after it are left out)

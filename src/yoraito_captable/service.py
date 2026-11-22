@@ -292,6 +292,26 @@ def add_valuation(store: CapTableStore, company_id: str, fmv_per_share: float, v
     return valuation
 
 
+def save_scenario(store: CapTableStore, company_id: str, name: str, investment: float, pre_money: float,
+                  pool_percent: float = 0.0, exit_value: float = 0.0, description: str = ""):
+    """A named round to come back to: its inputs only; the result is worked out again from the live cap table."""
+    from .models import Scenario
+    get_company(store, company_id)
+    name = " ".join((name or "").split())
+    if not name:
+        raise CapTableError("a scenario needs a name")
+    _positive(investment, "investment")
+    _positive(pre_money, "pre-money valuation")
+    _positive(pool_percent, "pool percentage", allow_zero=True)
+    _positive(exit_value, "exit value", allow_zero=True)
+    existing = next((row for row in store.get_scenarios(company_id) if _key(row["name"]) == _key(name)), None)
+    scenario = Scenario(id=existing["id"] if existing else new_id(), company_id=company_id, name=name, description=description,
+                        parameters={"investment": investment, "pre_money": pre_money, "pool_percent": pool_percent,
+                                    "exit_value": exit_value}, created_at=_now())
+    store.save_scenario(scenario)
+    return scenario
+
+
 # ---- plans, rounds, stock issuances ----------------------------------------------------------------------------------
 
 def add_plan(store: CapTableStore, company_id: str, name: str, authorized_shares: int, share_class_id: str = "",

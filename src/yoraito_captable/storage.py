@@ -290,6 +290,14 @@ class CapTableStore:
             f"ON CONFLICT (id) DO UPDATE SET {updates}", [values[col] for col in columns])
         self.record_change("saved", entity, record.id, record.company_id, record)
 
+    def save_scenario(self, sc: Scenario):
+        self.conn.execute("""
+            INSERT INTO scenarios (id, company_id, name, description, parameters, results, created_at)
+            VALUES (?, ?, ?, ?, ?, ?, ?) ON CONFLICT (id) DO UPDATE SET
+                name=excluded.name, description=excluded.description, parameters=excluded.parameters, results=excluded.results
+        """, [sc.id, sc.company_id, sc.name, sc.description, json.dumps(sc.parameters), json.dumps(sc.results), sc.created_at or None])
+        self.record_change("saved", "scenario", sc.id, sc.company_id, sc)
+
     def save_plan(self, plan: EquityPlan):
         self._insert("equity_plans", plan, "plan")
 
