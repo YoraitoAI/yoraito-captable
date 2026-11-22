@@ -46,7 +46,10 @@ def document_text(name: str, data: bytes) -> str:
             from pypdf import PdfReader
         except ImportError:
             raise service.CapTableError("reading PDFs needs pypdf: pip install yoraito-captable[documents]; or upload the .docx") from None
-        return "\n".join(page.extract_text() or "" for page in PdfReader(io.BytesIO(data)).pages)
+        try:
+            return "\n".join(page.extract_text() or "" for page in PdfReader(io.BytesIO(data)).pages)
+        except Exception:
+            raise service.CapTableError("the file is not a readable .pdf") from None
     if lower.endswith((".txt", ".md")):
         return data.decode("utf-8-sig", errors="replace")
     raise service.CapTableError("upload the agreement as .docx, .pdf or .txt")
