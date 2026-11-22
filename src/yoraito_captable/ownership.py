@@ -31,6 +31,7 @@ pool), against the authorized shares. ``include_unallocated_pool`` adds what is 
 from __future__ import annotations
 
 from datetime import date
+from decimal import Decimal
 from typing import Any
 
 from .models import (
@@ -93,20 +94,40 @@ def pool_usage(plans: list[EquityPlan], grants: list[EquityGrant], moves: dict[s
     return out
 
 
-def note_amount(note: ConvertibleNote, as_of: date) -> tuple[float, str | None]:
-    """Principal plus simple interest to ``as_of``, and a remark when interest could not be accrued."""
+def dec(value: float | int | Decimal | None) -> Decimal:
+    """A stored number as the Decimal it was written as: ``repr`` of a float is the shortest text that reads back as
+    the same float, so 0.1 becomes Decimal("0.1"), not 0.1000000000000000055."""
+    if value is None:
+        return Decimal(0)
+    if isinstance(value, Decimal):
+        return value
+    return Decimal(repr(value)) if isinstance(value, float) else Decimal(value)
+
+
+def _note_amount(note: ConvertibleNote, as_of: date) -> tuple[Decimal, str | None]:
     if not note.interest_rate:
-        return note.principal, None
+        return dec(note.principal), None
     if not note.issue_date:
-        return note.principal, "has no issue date, so no interest was accrued"
+        return dec(note.principal), "has no issue date, so no interest was accrued"
     days = max((as_of - parse_date(note.issue_date)).days, 0)
-    return note.principal * (1 + note.interest_rate * days / 365), None
+    return (dec(note.principal) * (1 + dec(note.interest_rate) * days / 365)).quantize(Decimal("0.0001")), None
+
+
+def note_amount(note: ConvertibleNote, as_of: date) -> tuple[float, str | None]:
+    """Principal plus simple interest to ``as_of`` (computed in Decimal, to 4 decimal places), and a remark when
+    interest could not be accrued."""
+    amount, remark = _note_amount(note, as_of)
+    return float(amount), remark
 
 
 def convert(safes: list[SAFE], notes: list[ConvertibleNote], base_shares: int, as_of: date,
             round_price: float | None = None) -> list[dict]:
-    """As-converted shares of each outstanding SAFE and note, given the fully diluted shares without them."""
+    """As-converted shares of each outstanding SAFE and note, given the fully diluted shares without them.
+
+    Prices and shares are worked out in Decimal and rounded down to whole shares only at the end, so a $100,000 SAFE
+    at a 20% discount to a $0.10 round gets 1,250,000 shares (in float, 100000 / (0.1 x 0.8) is 1,249,999.99...)."""
     out: list[dict] = []
+    exact: dict[int, Decimal] = {}  # id(entry) -> the amount in Decimal
     pre: list[dict] = []
     post: list[dict] = []
     for safe in safes:
@@ -114,43 +135,49 @@ def convert(safes: list[SAFE], notes: list[ConvertibleNote], base_shares: int, a
             continue
         entry = {"kind": "safe", "id": safe.id, "investor_id": safe.investor_id, "amount": safe.amount,
                  "cap": safe.cap, "discount": safe.discount, "post_money": safe.type == SAFEType.POST_MONEY}
+        exact[id(entry)] = dec(safe.amount)
         (post if entry["post_money"] and safe.cap else pre).append(entry)
     for note in notes:
         if note.status != NoteStatus.OUTSTANDING:
             continue
-        amount, remark = note_amount(note, as_of)
-        pre.append({"kind": "note", "id": note.id, "investor_id": note.investor_id, "amount": amount, "cap": note.conversion_cap,
-                    "discount": note.conversion_discount, "post_money": False, **({"remark": remark} if remark else {})})
+        amount, remark = _note_amount(note, as_of)
+        entry = {"kind": "note", "id": note.id, "investor_id": note.investor_id, "amount": float(amount), "cap": note.conversion_cap,
+                 "discount": note.conversion_discount, "post_money": False, **({"remark": remark} if remark else {})}
+        exact[id(entry)] = amount
+        pre.append(entry)
 
-    def price_for(entry: dict, cap_price: float | None) -> float | None:
+    def price_for(entry: dict, cap_price: Decimal | None) -> Decimal | None:
         prices = [price for price in (cap_price,) if price]
         if round_price:
-            prices.append(round_price * (1 - (entry["discount"] or 0)))
+            prices.append(dec(round_price) * (1 - dec(entry["discount"] or 0)))
         return min(prices) if prices else None
+
+    def shares_at(entry: dict, price: Decimal) -> int:
+        entry["conversion_price"] = float(price)
+        return int(exact[id(entry)] / price)  # whole shares, rounded down
 
     # Pre-money SAFEs and notes: the cap is divided by the shares before any convertible.
     pre_shares = 0
     for entry in pre:
-        cap_price = entry["cap"] / base_shares if entry["cap"] and base_shares else None
+        cap_price = dec(entry["cap"]) / base_shares if entry["cap"] and base_shares else None
         price = price_for(entry, cap_price)
         if price:
-            entry["conversion_price"] = price
-            entry["shares"] = int(entry["amount"] / price)
+            entry["shares"] = shares_at(entry, price)
             pre_shares += entry["shares"]
         else:
             entry["shares"] = 0
             entry["remark"] = "has no cap and no round price, so it does not convert yet"
         out.append(entry)
     # Post-money SAFEs own amount / cap of the capitalization that includes them all.
-    owned = sum(entry["amount"] / entry["cap"] for entry in post)
+    owned = sum((exact[id(entry)] / dec(entry["cap"]) for entry in post), Decimal(0))
     if owned >= 1:
         raise ValueError("the post-money SAFEs would own 100% or more of the company; check their amounts and caps")
-    capitalization = (base_shares + pre_shares) / (1 - owned) if post else 0
+    capitalization = (base_shares + pre_shares) / (1 - owned) if post else Decimal(0)
     for entry in post:
-        cap_price = entry["cap"] / capitalization if capitalization else None
+        cap_price = dec(entry["cap"]) / capitalization if capitalization else None
         price = price_for(entry, cap_price)
-        entry["conversion_price"] = price
-        entry["shares"] = int(entry["amount"] / price) if price else 0
+        entry["conversion_price"] = float(price) if price else None
+        entry["shares"] = shares_at(entry, price) if price else 0
         out.append(entry)
     return out
 
