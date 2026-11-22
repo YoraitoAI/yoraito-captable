@@ -361,6 +361,41 @@ async def company_import(company_id: str, file: UploadFile = File(...), commit: 
         store.close()
 
 
+# ---- Open Cap Table Format ----------------------------------------------------------------------------------------
+
+@app.get("/api/companies/{company_id}/ocf.zip")
+def company_ocf(company_id: str):
+    """The company as an OCF 1.2.0 package (a .zip of the manifest and its files)."""
+    from datetime import date
+    from fastapi.responses import Response
+    from yoraito_captable import ocf, service
+    store = CapTableStore(source="web")
+    try:
+        company = service.get_company(store, company_id)
+        data = ocf.export_zip(store, company_id)
+    except service.CapTableError as error:
+        raise HTTPException(status_code=400, detail=str(error)) from None
+    finally:
+        store.close()
+    safe = "".join(ch if ch.isalnum() or ch in "-_" else "-" for ch in company.name).strip("-") or "company"
+    return Response(content=data, media_type="application/zip",
+                    headers={"Content-Disposition": f'attachment; filename="{safe}-ocf-{date.today().isoformat()}.zip"'})
+
+
+@app.post("/api/companies/{company_id}/ocf-import")
+async def company_ocf_import(company_id: str, file: UploadFile = File(...), commit: bool = Form(False)):
+    """Preview (default) or run the import of an OCF package; nothing is saved unless ``commit`` and it all reads."""
+    from yoraito_captable import ocf, service
+    data = await file.read()
+    store = CapTableStore(source="web")
+    try:
+        return _json(ocf.preview(store, company_id, ocf.read_package(data), commit))
+    except service.CapTableError as error:
+        raise HTTPException(status_code=400, detail=str(error)) from None
+    finally:
+        store.close()
+
+
 @app.get("/api/health")
 def health():
     return {"status": "ok", "port": int(os.environ.get("YORAITO_PORT", DEFAULT_PORT))}

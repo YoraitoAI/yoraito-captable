@@ -222,6 +222,16 @@ def main(argv=None):
     tpl = sub.add_parser("import-template", help="Write the import workbook template")
     tpl.add_argument("file", nargs="?", default="cap-table-import-template.xlsx")
 
+    oc = sub.add_parser("ocf", help="Open Cap Table Format 1.2.0: export a company, or import a package")
+    oc_sub = oc.add_subparsers(dest="action")
+    oc_out = oc_sub.add_parser("export", help="Write the company as an OCF .zip")
+    oc_out.add_argument("company_id")
+    oc_out.add_argument("file")
+    oc_in = oc_sub.add_parser("import", help="Read an OCF .zip into a company; previews unless --commit")
+    oc_in.add_argument("company_id")
+    oc_in.add_argument("file")
+    oc_in.add_argument("--commit", action="store_true")
+
     dr = sub.add_parser("draft", help="Issue equity in drafts: load grants, check them, then issue them all")
     dr_sub = dr.add_subparsers(dest="action")
     dr_new = dr_sub.add_parser("create", help="Start a draft")
@@ -260,6 +270,9 @@ def main(argv=None):
     try:
         if args.cmd == "draft":
             _draft_command(args)
+            return
+        if args.cmd == "ocf":
+            _ocf_command(args)
             return
         if args.cmd in ("import", "import-template"):
             _import_command(args)
@@ -388,6 +401,31 @@ def main(argv=None):
 
     else:
         parser.print_help()
+
+
+def _ocf_command(args) -> None:
+    from . import ocf
+    store = CapTableStore(source="cli")
+    try:
+        if args.action == "export":
+            Path(args.file).write_bytes(ocf.export_zip(store, args.company_id))
+            print(f"Wrote {args.file} (OCF {ocf.OCF_VERSION})")
+            return
+        outcome = ocf.preview(store, args.company_id, ocf.read_package(Path(args.file).read_bytes()), commit=args.commit)
+    finally:
+        store.close()
+    print(f"  OCF {outcome['ocf_version']}, issuer {outcome['issuer']}")
+    for kind, count in outcome["added"].items():
+        print(f"  {kind:<20} {count:>5}")
+    for problem in outcome["problems"]:
+        print(f"  Problem: {problem}")
+    if outcome["imported"]:
+        print("Imported.")
+    elif outcome["ok"]:
+        print("No problems. Nothing saved yet; run again with --commit to import.")
+    else:
+        print(f"{len(outcome['problems'])} problem(s). Nothing was saved.")
+        raise SystemExit(1)
 
 
 def _import_command(args) -> None:

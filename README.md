@@ -41,6 +41,10 @@ yoraito-captable import-template cap-table.xlsx
 yoraito-captable import <company_id> cap-table.xlsx
 yoraito-captable import <company_id> cap-table.xlsx --commit
 
+# Open Cap Table Format 1.2.0: move a cap table between tools (import previews unless --commit)
+yoraito-captable ocf export <company_id> cap.ocf.zip
+yoraito-captable ocf import <company_id> cap.ocf.zip --commit
+
 # Issue grants in a draft: load a CSV (names or ids), check it (errors, warnings, before/after), issue all or none
 yoraito-captable draft create <company_id> "July hires" --plan <plan_id>
 yoraito-captable draft load <draft_id> grants.csv
@@ -102,7 +106,7 @@ yoraito-captable-mcp
   - **Stakeholder pages** with vesting, cost to exercise and transactions.
   - **Forms** for every record: grants, stock, SAFEs, notes, exercises, transfers, valuations, classes, plans and rounds. They go through the same checks as the CLI.
   - **Health checks** split into required and recommended.
-  - **Import** of the workbook template, with a preview listing errors by sheet and row.
+  - **Import** of the workbook template, with a preview listing errors by sheet and row. OCF export and import are on the same page.
   - **Issue equity** in drafts:
     - a grid you can paste a spreadsheet into;
     - Check for errors, per row;
@@ -161,6 +165,17 @@ Considered, not used yet: Shoobx/pyocf and the Open Cap Table Format (OCF) for i
 - **Frontend**: Single-page HTML/JS (no build step)
 - **MCP Server**: Python (mcp library), stdio transport
 - **AI**: OpenAI-compatible endpoints
+
+## Open Cap Table Format
+
+`ocf.py` writes and reads OCF 1.2.0. Every record and transaction is exported; transfers, repurchases and cancellations of part of a stock security issue balance and resulting securities, as OCF requires. A package written here reads back to the same cap table, which `tests/test_ocf.py` checks.
+
+To validate against the official schema, check out the OCF repository at tag v1.2.0 and run `OCF_SCHEMA_DIR=<repo>/schema pytest tests/test_ocf.py`.
+
+**What does not carry over:**
+- **Rounds:** OCF 1.2.0 has no financing object, so issuances keep their round only as a comment.
+- **Fields stored as comments:** a vesting start other than the grant date, and a note's maturity date, travel as `yoraito:` comments.
+- **Imports from other tools:** a transaction type this tool does not model (warrants, stock conversions, retractions, vesting events) stops the import with its name. Acceptances and authorized-share changes are counted and skipped.
 
 ## Development
 
