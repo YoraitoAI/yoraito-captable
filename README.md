@@ -138,7 +138,8 @@ yoraito-captable-mcp
   - **Cap table** by class and by stakeholder on any date, optionally with the available pool, and an Excel export with formulas.
   - **Stakeholder pages** with vesting, cost to exercise and transactions.
   - **Forms** for every record: grants, stock, SAFEs, notes, exercises, transfers, valuations, classes, plans and rounds. They go through the same checks as the CLI.
-  - **Health checks** split into required and recommended.
+  - **Health checks** split into required and recommended. Integrity checks catch data saved before every write was checked: duplicate names, records pointing at missing holders, classes or plans, and transactions taking more than was held.
+  - **Go to (Ctrl+K)** jumps to any page or person. The cap table can also be exported as class totals only.
   - **Import** of the workbook template, with a preview listing errors by sheet and row. OCF export and import are on the same page.
   - **Issue equity** in drafts:
     - a grid you can paste a spreadsheet into;

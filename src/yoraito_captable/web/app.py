@@ -136,9 +136,21 @@ def _json(content):
 @app.get("/api/companies/{company_id}/dashboard")
 def company_dashboard(company_id: str, as_of_date: str = ""):
     """Tasks (what needs doing) and the snapshot (latest 409A, fully diluted, plan use, stakeholders)."""
+    from yoraito_captable import drafts
     from yoraito_captable.views import dashboard
     company, records = _company_records(company_id)
-    return _json({"company": {"id": company.id, "name": company.name}, **dashboard(records, company_id, _as_of(as_of_date))})
+    board = dashboard(records, company_id, _as_of(as_of_date))
+    store = CapTableStore(source="web")
+    try:
+        open_drafts = [d for d in drafts.list_drafts(store, company_id) if d.status == "in_progress" and d.rows]
+    finally:
+        store.close()
+    if open_drafts:
+        latest = open_drafts[0]
+        board["tasks"].append({"code": "drafts", "level": "setup", "title": f"Drafts in progress: {latest.name}" if len(open_drafts) == 1
+                               else "Drafts in progress", "count": len(open_drafts) if len(open_drafts) > 1 else None,
+                               "action": "Open", "href": f"#/issue/{latest.id}" if len(open_drafts) == 1 else "#/issue"})
+    return _json({"company": {"id": company.id, "name": company.name}, **board})
 
 
 @app.get("/api/companies/{company_id}/captable")
@@ -150,13 +162,14 @@ def company_captable(company_id: str, as_of_date: str = "", include_unallocated_
 
 
 @app.get("/api/companies/{company_id}/captable.xlsx")
-def company_captable_xlsx(company_id: str, as_of_date: str = "", include_unallocated_pool: bool = False):
-    """The cap table on a date as an Excel file: a sheet by class and one by stakeholder, with formulas."""
+def company_captable_xlsx(company_id: str, as_of_date: str = "", include_unallocated_pool: bool = False, detail: str = "full"):
+    """The cap table on a date as an Excel file: a sheet by class and one by stakeholder, with formulas. ``detail``
+    "summary" leaves out the stakeholder sheet, for sharing class totals only."""
     from fastapi.responses import Response
     from yoraito_captable.views import captable_xlsx
     company, records = _company_records(company_id)
     as_of = _as_of(as_of_date)
-    data = captable_xlsx(records, company_id, company.name, as_of, include_unallocated_pool)
+    data = captable_xlsx(records, company_id, company.name, as_of, include_unallocated_pool, "summary" if detail == "summary" else "full")
     safe = "".join(ch if ch.isalnum() or ch in "-_" else "-" for ch in company.name).strip("-") or "company"
     return Response(content=data, media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
                     headers={"Content-Disposition": f'attachment; filename="{safe}-cap-table-{as_of.isoformat()}.xlsx"'})

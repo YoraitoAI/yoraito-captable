@@ -36,7 +36,8 @@ def valuation_status(records: CompanyRecords, as_of: date) -> dict[str, Any]:
 
 def findings(records: CompanyRecords, as_of: date) -> dict[str, list[dict]]:
     """The code's checks grouped as Carta does: required fixes (errors), recommended (warnings), and notes."""
-    found = compliance_findings(records, as_of) + anomaly_findings(records, as_of)
+    from .checks import integrity_findings
+    found = integrity_findings(records) + compliance_findings(records, as_of) + anomaly_findings(records, as_of)
     return {"required": [f for f in found if f["severity"] == "error"],
             "recommended": [f for f in found if f["severity"] == "warning"],
             "notes": [f for f in found if f["severity"] not in ("error", "warning")]}
@@ -242,7 +243,7 @@ def _xlsx(sheets: list[tuple[str, str]]) -> bytes:
 
 
 def captable_xlsx(records: CompanyRecords, company_id: str, company_name: str, as_of: date,
-                  include_unallocated_pool: bool = False) -> bytes:
+                  include_unallocated_pool: bool = False, detail: str = "full") -> bytes:
     """The cap table on ``as_of`` by class and by stakeholder. Percentages and totals are Excel formulas over the
     share counts, with the computed values cached so the file reads the same in any viewer."""
     ownership = ownership_of(records, company_id, as_of.isoformat(), True, None, include_unallocated_pool)
@@ -273,5 +274,7 @@ def captable_xlsx(records: CompanyRecords, company_id: str, company_name: str, a
                           ", ".join(f"{k} {v:,}" for k, v in row.get("holdings", {}).items())])
     by_holder.append(["Total", None, (f"=SUM(C2:C{last})", ownership["total_issued"]), None, None,
                       (f"=SUM(F2:F{last})", ownership["total"]), None, None, None])
+    if detail == "summary":  # class totals only: what can go to someone who should not see each holder
+        return _xlsx([("By class", _sheet(by_class, [38, 14, 14, 14, 16, 16, 16]))])
     return _xlsx([("By class", _sheet(by_class, [38, 14, 14, 14, 16, 16, 16])),
                   ("By stakeholder", _sheet(by_holder, [30, 12, 14, 18, 14, 16, 16, 14, 40]))])
