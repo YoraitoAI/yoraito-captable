@@ -722,7 +722,26 @@ pages.reports = async main => {
   const reports = await api("/api/reports");
   main.innerHTML = `<p class="lead">Excel workbooks as of ${dateText(state.asOf)} (change the date at the top). Totals and percentages are formulas, so the files keep working when you edit them.</p>
     <section class="panel">${reports.map(r => `<div class="task"><span class="bar" style="background:var(--accent)"></span><span><span class="t">${esc(r.title)}</span><span class="muted" style="display:block;font-size:13px">${esc(r.description)}</span></span><a class="btn small" href="/api/companies/${cid()}/reports/${r.name}.xlsx?${q()}">Download .xlsx</a></div>`).join("")}</section>
-    <p class="muted">Also: <a href="/api/companies/${cid()}/ocf.zip">the whole cap table as OCF</a> for another tool, and <a href="#/compliance">Form 3921 data</a> on the Compliance page.</p>`;
+    <p class="muted">Also: <a href="/api/companies/${cid()}/ocf.zip">the whole cap table as OCF</a> for another tool, and <a href="#/compliance">Form 3921 data</a> on the Compliance page.</p>
+    <section class="panel" style="margin-top:20px"><header><h2>Stock compensation expense (ASC 718)</h2></header><div class="body" id="a718"></div><div id="a718out"></div></section>`;
+  const year = state.asOf.slice(0, 4);
+  const fields = [
+    { name: "start", label: "From", type: "date", required: true, value: `${year}-01-01` },
+    { name: "end", label: "To", type: "date", required: true, value: `${year}-12-31` },
+    { name: "period", label: "By", type: "select", required: true, value: "quarter", options: [["month", "Month"], ["quarter", "Quarter"], ["year", "Year"]].map(([value, label]) => ({ value, label })) },
+    { name: "volatility", label: "Volatility", type: "number", step: "any", min: 0, value: 0.6, help: "A fraction: 0.6 for 60%, usually from public peers" },
+    { name: "rate", label: "Risk-free rate", type: "number", step: "any", value: 0.04, help: "Treasury yield for the expected term" },
+    { name: "contractual_years", label: "Contractual term (years)", type: "number", step: "any", min: 0, value: 10, help: "Used when a grant has no expiry date" },
+  ];
+  const f = form(fields, "Work out the expense", async v => {
+    const r = await post(`/api/companies/${cid()}/asc718`, v);
+    const head = [{ label: "Grant" }, { label: "Fair value", n: 1 }, ...r.periods.map(p => ({ label: p.end, n: 1 })), { label: "Total", n: 1 }];
+    const rows = r.expense.map(e => `<tr><td>${esc(e.holder)} ${esc(e.type)}<div class="mono">${esc(e.grant_id)}</div></td><td class="n">${money(e.fair_value)}</td>${e.by_period.map(x => `<td class="n">${x ? money(x) : ""}</td>`).join("")}<td class="n">${money(e.by_period.reduce((a, b) => a + b, 0))}</td></tr>`);
+    if (rows.length) rows.push(`<tr class="total"><td>Total</td><td></td>${r.totals.map(x => `<td class="n">${money(x)}</td>`).join("")}<td class="n">${money(r.totals.reduce((a, b) => a + b, 0))}</td></tr>`);
+    const qs = new URLSearchParams(Object.fromEntries(Object.entries(v).map(([k, x]) => [k, String(x)])));
+    $("#a718out").innerHTML = `${r.problems.length ? `<div class="body" style="color:var(--required)">${r.problems.map(esc).join("<br>")}</div>` : ""}${table(head, rows, "No grants to expense.")}<div class="body"><a class="btn small" href="/api/companies/${cid()}/asc718.xlsx?${qs}">Download .xlsx with each grant's inputs</a> <span class="muted">Black-Scholes with the simplified-method term for options; FMV for RSUs and restricted stock; straight line over vesting, never below the vested share; forfeitures when they happen.</span></div>`;
+  });
+  $("#a718").append(f);
 };
 
 pages.valuations = async main => {

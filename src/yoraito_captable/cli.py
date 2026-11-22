@@ -222,6 +222,16 @@ def main(argv=None):
     tpl = sub.add_parser("import-template", help="Write the import workbook template")
     tpl.add_argument("file", nargs="?", default="cap-table-import-template.xlsx")
 
+    a718 = sub.add_parser("asc718", help="Stock compensation expense (ASC 718) by period")
+    a718.add_argument("company_id")
+    a718.add_argument("--from", dest="start", required=True)
+    a718.add_argument("--to", dest="end", required=True)
+    a718.add_argument("--period", default="quarter", choices=["month", "quarter", "year"])
+    a718.add_argument("--volatility", type=float, default=0.6, help="a fraction: 0.6 for 60%%")
+    a718.add_argument("--rate", type=float, default=0.04, help="risk-free rate, a fraction")
+    a718.add_argument("--contractual-years", type=float, default=10.0)
+    a718.add_argument("--file", default="", help="also write the .xlsx")
+
     st = sub.add_parser("statement", help="Write a holder's equity statement (HTML; print it to PDF to send)")
     st.add_argument("company_id")
     st.add_argument("stakeholder_id")
@@ -305,6 +315,25 @@ def main(argv=None):
     try:
         if args.cmd == "draft":
             _draft_command(args)
+            return
+        if args.cmd == "asc718":
+            from .asc718 import expense, expense_xlsx
+            from .records import load_company
+            store = CapTableStore(source="cli")
+            try:
+                company = service.get_company(store, args.company_id)
+                records = load_company(store, args.company_id)
+            finally:
+                store.close()
+            report = expense(records, args.start, args.end, args.period, args.volatility, args.rate, args.contractual_years)
+            for period, total in zip(report["periods"], report["totals"]):
+                print(f"  {period['start']} to {period['end']}  ${total:>14,.2f}")
+            print(f"  Total                     ${sum(report['totals']):>14,.2f}")
+            for problem in report["problems"]:
+                print(f"  Not valued: {problem}")
+            if args.file:
+                Path(args.file).write_bytes(expense_xlsx(records, company.name, report))
+                print(f"Wrote {args.file}")
             return
         if args.cmd in ("statement", "approve"):
             from .statements import record_approval, statement_html
