@@ -73,6 +73,10 @@ def dashboard(records: CompanyRecords, company_id: str, as_of: date) -> dict[str
     if health["required"]:
         tasks.append({"code": "required-fixes", "level": "required", "title": "Required health fixes",
                       "count": len(health["required"]), "action": "Fix", "href": "#/health"})
+    unaccepted = [g for g in records.grants if g.status.value == "active" and not g.accepted_date and g.grant_date <= as_of.isoformat()]
+    if unaccepted:
+        tasks.append({"code": "acceptance", "level": "attention", "title": "Grants the holder has not accepted yet", "count": len(unaccepted),
+                      "action": "Record", "href": "#/stakeholders"})
     from .compliance import form_3921, iso_limit, rule_701
     over = [row for row in iso_limit(records) if row["over"] and row["year"] >= as_of.year - 1]
     if over:
@@ -134,7 +138,8 @@ def stakeholder_detail(records: CompanyRecords, company_id: str, stakeholder_id:
                        "cost_to_exercise": round(exercisable * grant.exercise_price, 2),
                        "value_at_fmv": round(max((fmv or 0) - grant.exercise_price, 0) * exercisable, 2) if fmv else None,
                        "expiration_date": grant.expiration_date, "board_approval_date": grant.board_approval_date,
-                       "status": grant.status.value, "plan_id": grant.plan_id,
+                       "status": grant.status.value, "plan_id": grant.plan_id, "accepted_date": grant.accepted_date or "",
+                       "board_consent_document": grant.board_consent_document or "", "agreement_document": grant.agreement_document or "",
                        "cliff_months": schedule.cliff_months if schedule else 0,
                        "vesting_months": schedule.vesting_months if schedule else 0,
                        "vesting_start": grant.vesting_start or grant.grant_date})

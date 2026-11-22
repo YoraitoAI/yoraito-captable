@@ -41,6 +41,10 @@ yoraito-captable import-template cap-table.xlsx
 yoraito-captable import <company_id> cap-table.xlsx
 yoraito-captable import <company_id> cap-table.xlsx --commit
 
+# A holder's equity statement (HTML, print to PDF), and a grant's approval and acceptance with the signed documents
+yoraito-captable statement <company_id> <stakeholder_id> ana-ruiz.html
+yoraito-captable approve <grant_id> --board-date 2026-01-20 --accepted 2026-01-25 --agreement signed.pdf
+
 # Reports as .xlsx on any date: captable, ledger (every security and transaction), vesting (every vesting date), stakeholders
 yoraito-captable report <company_id> ledger ledger.xlsx --date 2026-12-31
 
@@ -137,6 +141,8 @@ yoraito-captable-mcp
     - an impact panel: plan available, fully diluted, and each holder's % before and after;
     - Issue, which issues every grant or none.
   - **Change log.**
+  - **Equity statements** per holder: holdings, vesting, cost to exercise, spread at the 409A, the next 12 months of vesting. An HTML page to print or send; nothing is hosted.
+  - **Approval and acceptance** per grant: board date and consent, acceptance date and signed agreement, kept in the local data folder. Grants not yet accepted are a dashboard task, and acceptances travel through OCF.
   - **Reports:** the cap table, securities ledger, vesting schedule and stakeholders, as .xlsx on any date.
   - Light and dark themes, and nothing loaded from the internet.
 - **MCP server** — 21 tools for AI agents, including `captable_list`, `captable_record_transaction` and `captable_check_grants` (checks proposed grants and shows the impact without issuing them); tools that change the cap table are marked as writes

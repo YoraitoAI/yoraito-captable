@@ -113,6 +113,8 @@ class CapTableStore:
         self.conn.execute("ALTER TABLE share_classes ADD COLUMN IF NOT EXISTS issue_price DOUBLE DEFAULT 0.0")
         self.conn.execute("ALTER TABLE convertible_notes ADD COLUMN IF NOT EXISTS issue_date VARCHAR DEFAULT ''")
         self.conn.execute("ALTER TABLE equity_grants ADD COLUMN IF NOT EXISTS plan_id VARCHAR")
+        for column in ("accepted_date", "board_consent_document", "agreement_document"):
+            self.conn.execute(f"ALTER TABLE equity_grants ADD COLUMN IF NOT EXISTS {column} VARCHAR DEFAULT ''")
         self.conn.execute("ALTER TABLE share_classes ADD COLUMN IF NOT EXISTS authorized_shares BIGINT DEFAULT 0")
         # Grants being prepared (drafts.py): nothing here is on the cap table until the draft is issued.
         self.conn.execute("""
@@ -234,7 +236,8 @@ class CapTableStore:
               g.company_id, g.stakeholder_id, g.share_class_id, g.grant_type.value, g.quantity,
               g.grant_date, g.exercise_price, g.vesting_schedule_id, g.vesting_start, g.status.value,
               g.expiration_date, g.source_document, g.board_approval_date, g.election_83b])
-        self.conn.execute("UPDATE equity_grants SET plan_id = ? WHERE id = ?", [g.plan_id, g.id])
+        self.conn.execute("UPDATE equity_grants SET plan_id = ?, accepted_date = ?, board_consent_document = ?, agreement_document = ? "
+                          "WHERE id = ?", [g.plan_id, g.accepted_date, g.board_consent_document, g.agreement_document, g.id])
         self.record_change("saved", "grant", g.id, g.company_id, g)
 
     def save_safe(self, s: SAFE):

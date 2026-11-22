@@ -222,6 +222,18 @@ def main(argv=None):
     tpl = sub.add_parser("import-template", help="Write the import workbook template")
     tpl.add_argument("file", nargs="?", default="cap-table-import-template.xlsx")
 
+    st = sub.add_parser("statement", help="Write a holder's equity statement (HTML; print it to PDF to send)")
+    st.add_argument("company_id")
+    st.add_argument("stakeholder_id")
+    st.add_argument("file")
+    st.add_argument("--date", default="")
+    ap = sub.add_parser("approve", help="Record a grant's board approval and the holder's acceptance, with the signed documents")
+    ap.add_argument("grant_id")
+    ap.add_argument("--board-date", default="")
+    ap.add_argument("--accepted", default="", help="date the holder accepted, YYYY-MM-DD")
+    ap.add_argument("--consent", default="", help="board consent file to keep with the grant")
+    ap.add_argument("--agreement", default="", help="signed grant agreement file to keep with the grant")
+
     rep = sub.add_parser("report", help="Write a report as .xlsx: captable, ledger, vesting or stakeholders")
     rep.add_argument("company_id")
     rep.add_argument("name", choices=["captable", "ledger", "vesting", "stakeholders"])
@@ -293,6 +305,25 @@ def main(argv=None):
     try:
         if args.cmd == "draft":
             _draft_command(args)
+            return
+        if args.cmd in ("statement", "approve"):
+            from .statements import record_approval, statement_html
+            from .records import load_company
+            store = CapTableStore(source="cli")
+            try:
+                if args.cmd == "approve":
+                    files = {k: (Path(v).name, Path(v).read_bytes()) for k, v in (("consent", args.consent), ("agreement", args.agreement)) if v}
+                    g = record_approval(store, args.grant_id, args.board_date, args.accepted, files.get("consent"), files.get("agreement"))
+                    print(f"Grant {g.id}: board approval {g.board_approval_date or '-'}, accepted {g.accepted_date or '-'}"
+                          f"{', consent kept' if g.board_consent_document else ''}{', agreement kept' if g.agreement_document else ''}")
+                    return
+                company = service.get_company(store, args.company_id)
+                records = load_company(store, args.company_id)
+            finally:
+                store.close()
+            on = parse_date(args.date) if args.date else date.today()
+            Path(args.file).write_text(statement_html(records, company, args.stakeholder_id, on), encoding="utf-8")
+            print(f"Wrote {args.file} (as of {on.isoformat()})")
             return
         if args.cmd == "report":
             from .records import load_company

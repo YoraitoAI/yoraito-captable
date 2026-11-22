@@ -43,6 +43,9 @@ def build(store) -> str:
     iso = service.issue_grant(store, co, emp, options, 48_000, "iso", "2025-02-01", 0.10, vesting_start="2025-01-15", plan_id=plan,
                               board_approval_date="2025-01-28", expiration_date="2035-01-31").id
     nso = service.issue_grant(store, co, adv, options, 12_000, "nso", "2025-03-01", 0.10, "4y", plan_id=plan).id
+    from yoraito_captable.statements import record_approval
+    record_approval(store, iso, accepted_date="2025-02-10")
+    record_approval(store, rsa, accepted_date="2025-01-05")
     pref = service.issue_shares(store, co, fund, series_a, 1_000_000, 1.0, "2025-06-01", "PS-1").id
     service.transfer(store, pref, angel, 250_000, "2025-09-01", 1.2)
     service.transfer(store, pref, founder, 100_000, "2025-10-01", 1.3, angel)

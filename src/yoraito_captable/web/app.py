@@ -510,6 +510,54 @@ def company_report(company_id: str, name: str, as_of_date: str = "", include_una
                     headers={"Content-Disposition": f'attachment; filename="{safe}-{name}-{as_of.isoformat()}.xlsx"'})
 
 
+# ---- statements and approvals ---------------------------------------------------------------------------------------
+
+@app.get("/api/companies/{company_id}/stakeholders/{stakeholder_id}/statement.html")
+def company_statement(company_id: str, stakeholder_id: str, as_of_date: str = ""):
+    """A holder's equity statement as one self-contained HTML page (print it to PDF to send)."""
+    from yoraito_captable import service
+    from yoraito_captable.statements import statement_html
+    company, records = _company_records(company_id)
+    try:
+        return HTMLResponse(content=statement_html(records, company, stakeholder_id, _as_of(as_of_date)))
+    except service.CapTableError as error:
+        raise HTTPException(status_code=404, detail=str(error)) from None
+
+
+@app.post("/api/companies/{company_id}/grants/{grant_id}/approval")
+async def company_grant_approval(company_id: str, grant_id: str, board_approval_date: str = Form(""), accepted_date: str = Form(""),
+                                 board_consent: UploadFile | None = File(None), agreement: UploadFile | None = File(None)):
+    """Record the board approval and the holder's acceptance of a grant, with the signed documents."""
+    from dataclasses import asdict
+    from yoraito_captable import service
+    from yoraito_captable.statements import record_approval
+    consent = (board_consent.filename, await board_consent.read()) if board_consent and board_consent.filename else None
+    signed = (agreement.filename, await agreement.read()) if agreement and agreement.filename else None
+    store = CapTableStore(source="web")
+    try:
+        if service.get_grant(store, grant_id).company_id != company_id:
+            raise HTTPException(status_code=404, detail="no such grant in this company")
+        return _json(asdict(record_approval(store, grant_id, board_approval_date, accepted_date, consent, signed)))
+    except service.CapTableError as error:
+        raise HTTPException(status_code=400, detail=str(error)) from None
+    finally:
+        store.close()
+
+
+@app.get("/api/companies/{company_id}/documents/{name}")
+def company_document(company_id: str, name: str):
+    """A stored board consent or signed agreement."""
+    from fastapi.responses import FileResponse
+    from yoraito_captable import service
+    from yoraito_captable.statements import document_path
+    _company_records(company_id)
+    try:
+        path = document_path(company_id, name)
+    except service.CapTableError as error:
+        raise HTTPException(status_code=404, detail=str(error)) from None
+    return FileResponse(path, filename=path.name)
+
+
 @app.get("/api/health")
 def health():
     return {"status": "ok", "port": int(os.environ.get("YORAITO_PORT", DEFAULT_PORT))}
