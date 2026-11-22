@@ -214,6 +214,22 @@ def main(argv=None):
     tr.add_argument("--from", dest="from_stakeholder", default="")
     tr.add_argument("--note", default="")
 
+    dr = sub.add_parser("draft", help="Issue equity in drafts: load grants, check them, then issue them all")
+    dr_sub = dr.add_subparsers(dest="action")
+    dr_new = dr_sub.add_parser("create", help="Start a draft")
+    dr_new.add_argument("company_id")
+    dr_new.add_argument("name", nargs="?", default="")
+    dr_new.add_argument("--plan", default="")
+    dr_load = dr_sub.add_parser("load", help="Replace a draft's rows from a CSV file (header row; names or ids)")
+    dr_load.add_argument("draft_id")
+    dr_load.add_argument("csv_file")
+    dr_check = dr_sub.add_parser("check", help="Errors, warnings and the before/after impact; nothing is saved")
+    dr_check.add_argument("draft_id")
+    dr_issue = dr_sub.add_parser("issue", help="Issue every grant in the draft, or none if a row has an error")
+    dr_issue.add_argument("draft_id")
+    dr_list = dr_sub.add_parser("list", help="List drafts")
+    dr_list.add_argument("company_id")
+
     # list and show
     for name, what in (("company", "companies"), ("stakeholder", "stakeholders"), ("share-class", "share-classes"),
                        ("grant", "grants"), ("safe", "safes"), ("note", "notes"), ("valuation", "valuations"),
@@ -234,6 +250,9 @@ def main(argv=None):
     args = parser.parse_args(argv)
     from . import service
     try:
+        if args.cmd == "draft":
+            _draft_command(args)
+            return
         if _dispatch_write(args, service):
             return
         if getattr(args, "action", None) == "list":
@@ -358,6 +377,41 @@ def main(argv=None):
 
     else:
         parser.print_help()
+
+
+def _draft_command(args) -> None:
+    from . import drafts
+    store = CapTableStore(source="cli")
+    try:
+        if args.action == "create":
+            draft = drafts.create_draft(store, args.company_id, args.name, args.plan)
+            print(f"Created draft: {draft.name} (id: {draft.id})")
+        elif args.action == "load":
+            text = Path(args.csv_file).read_text(encoding="utf-8-sig")
+            draft = drafts.save_rows(store, args.draft_id, drafts.parse_csv(text))
+            print(f"Loaded {len(draft.rows)} row(s) into draft {draft.name}")
+        elif args.action == "list":
+            for draft in drafts.list_drafts(store, args.company_id):
+                print(f"  {draft.id}  {draft.status:<12} {len(draft.rows):>4} row(s)  {draft.name}")
+        else:
+            outcome = drafts.check_draft(store, args.draft_id) if args.action == "check" else drafts.issue_draft(store, args.draft_id)
+            for row in outcome["rows"]:
+                for message in row["errors"]:
+                    print(f"  Row {row['row'] + 1} error: {message}")
+                for message in row["warnings"]:
+                    print(f"  Row {row['row'] + 1} warning: {message}")
+            impact = outcome["impact"]
+            print(f"  Fully diluted: {impact['fully_diluted_before']:,} -> {impact['fully_diluted_after']:,}")
+            for pool in impact["pools"]:
+                print(f"  {pool['name']} available: {pool['available_before']:,} -> {pool['available_after']:,}")
+            for holder in impact["holders"][:10]:
+                print(f"  {holder['name']}: {holder['percentage_before']:.2f}% -> {holder['percentage_after']:.2f}%")
+            if args.action == "issue":
+                print(f"Issued {len(outcome['issued'])} grant(s)")
+            else:
+                print("No errors; ready to issue" if outcome["ok"] else f"{outcome['errors']} error(s); fix them before issuing")
+    finally:
+        store.close()
 
 
 def _dispatch_write(args, service) -> bool:

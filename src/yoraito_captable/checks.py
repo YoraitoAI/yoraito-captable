@@ -43,7 +43,7 @@ def compliance_findings(records: CompanyRecords, as_of: date | None = None) -> l
         if grant.grant_type not in OPTIONS or grant.status != GrantStatus.ACTIVE or granted is None:
             continue
         if grant.grant_type == GrantType.ISO and holder and holder.type not in (StakeholderType.EMPLOYEE, StakeholderType.FOUNDER):
-            findings.append(_finding("iso-non-employee", "error", f"Grant {grant.id} is an ISO to {who}, a {holder.type.value}; ISOs are for employees only.", grant_id=grant.id))
+            findings.append(_finding("iso-non-employee", "error", f"Grant {grant.id} is an ISO to {who}, {'an' if holder.type.value[0] in 'aeiou' else 'a'} {holder.type.value}; ISOs are for employees only.", grant_id=grant.id))
         before = [(day, v) for day, v in valuations if day <= granted]
         if not before:
             findings.append(_finding("no-409a", "error", f"Option grant {grant.id} to {who} on {granted} has no 409A valuation on or before that date.", grant_id=grant.id))

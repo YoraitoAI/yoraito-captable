@@ -262,6 +262,73 @@ def company_transaction(company_id: str, body: dict):
     return _json(asdict(transaction))
 
 
+# ---- issue equity: drafts ----------------------------------------------------------------------------------------
+
+def _drafts(action, company_id: str | None = None):
+    from yoraito_captable import drafts, service
+    store = CapTableStore(source="web")
+    try:
+        result = action(drafts, store)
+        if company_id is not None and hasattr(result, "company_id") and result.company_id != company_id:
+            raise HTTPException(status_code=404, detail="no such draft in this company")
+        return result
+    except service.CapTableError as error:
+        raise HTTPException(status_code=400, detail=str(error)) from None
+    finally:
+        store.close()
+
+
+def _draft_json(draft):
+    from dataclasses import asdict
+    return _json(asdict(draft))
+
+
+@app.get("/api/companies/{company_id}/drafts")
+def company_drafts(company_id: str):
+    from dataclasses import asdict
+    return _json([asdict(d) for d in _drafts(lambda d, store: d.list_drafts(store, company_id))])
+
+
+@app.post("/api/companies/{company_id}/drafts")
+def company_new_draft(company_id: str, body: dict):
+    """A new draft of grants: ``name`` and ``plan_id`` (both optional)."""
+    return _draft_json(_drafts(lambda d, store: d.create_draft(store, company_id, body.get("name", ""), body.get("plan_id", ""))))
+
+
+def _own_draft(company_id: str, draft_id: str):
+    return _drafts(lambda d, store: d.get_draft(store, draft_id), company_id)
+
+
+@app.get("/api/companies/{company_id}/drafts/{draft_id}")
+def company_draft(company_id: str, draft_id: str):
+    return _draft_json(_own_draft(company_id, draft_id))
+
+
+@app.post("/api/companies/{company_id}/drafts/{draft_id}/rows")
+def company_draft_rows(company_id: str, draft_id: str, body: dict):
+    """Replace the draft's rows: ``rows`` (a list of objects) or ``csv`` (a CSV or tab-separated paste with a header
+    row); ``name`` and ``plan_id`` optional. Stakeholders and classes may be given by name."""
+    _own_draft(company_id, draft_id)
+    def save(d, store):
+        rows = d.parse_csv(body["csv"]) if body.get("csv") else body.get("rows", [])
+        return d.save_rows(store, draft_id, rows, body.get("name"), body.get("plan_id"))
+    return _draft_json(_drafts(save))
+
+
+@app.post("/api/companies/{company_id}/drafts/{draft_id}/check")
+def company_draft_check(company_id: str, draft_id: str):
+    """Errors and warnings per row and the before and after impact. Nothing is saved."""
+    _own_draft(company_id, draft_id)
+    return _json(_drafts(lambda d, store: d.check_draft(store, draft_id)))
+
+
+@app.post("/api/companies/{company_id}/drafts/{draft_id}/issue")
+def company_draft_issue(company_id: str, draft_id: str):
+    """Issue every grant in the draft, or none of them when any row has an error."""
+    _own_draft(company_id, draft_id)
+    return _json(_drafts(lambda d, store: d.issue_draft(store, draft_id)))
+
+
 @app.get("/api/health")
 def health():
     return {"status": "ok", "port": int(os.environ.get("YORAITO_PORT", DEFAULT_PORT))}

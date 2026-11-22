@@ -114,6 +114,13 @@ class CapTableStore:
         self.conn.execute("ALTER TABLE convertible_notes ADD COLUMN IF NOT EXISTS issue_date VARCHAR DEFAULT ''")
         self.conn.execute("ALTER TABLE equity_grants ADD COLUMN IF NOT EXISTS plan_id VARCHAR")
         self.conn.execute("ALTER TABLE share_classes ADD COLUMN IF NOT EXISTS authorized_shares BIGINT DEFAULT 0")
+        # Grants being prepared (drafts.py): nothing here is on the cap table until the draft is issued.
+        self.conn.execute("""
+            CREATE TABLE IF NOT EXISTS draft_sets (
+                id VARCHAR PRIMARY KEY, company_id VARCHAR NOT NULL, name VARCHAR NOT NULL, plan_id VARCHAR DEFAULT '',
+                status VARCHAR NOT NULL, rows JSON, created_at VARCHAR, updated_at VARCHAR, issued_at VARCHAR DEFAULT ''
+            )
+        """)
         self.conn.execute("""
             CREATE TABLE IF NOT EXISTS equity_plans (
                 id VARCHAR PRIMARY KEY, company_id VARCHAR NOT NULL, name VARCHAR NOT NULL,
