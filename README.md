@@ -62,6 +62,10 @@ yoraito-captable form3921 <company_id> 2026 form-3921-2026.xlsx
 yoraito-captable ocf export <company_id> cap.ocf.zip
 yoraito-captable ocf import <company_id> cap.ocf.zip --commit
 
+# Correct a mistake: edit a holder, class, plan (e.g. top up the pool), round or 409A; delete what was entered by mistake
+yoraito-captable edit plans <plan_id> --set authorized_shares=1500000
+yoraito-captable delete issuances <issuance_id>
+
 # Issue grants in a draft: load a CSV (names or ids), check it (errors, warnings, before/after), issue all or none
 yoraito-captable draft create <company_id> "July hires" --plan <plan_id>
 yoraito-captable draft load <draft_id> grants.csv
@@ -147,6 +151,10 @@ yoraito-captable-mcp
     - an impact panel: plan available, fully diluted, and each holder's % before and after;
     - Issue, which issues every grant or none.
   - **Change log.**
+  - **Corrections:**
+    - Edit holders, classes, plans (including topping up the pool), rounds and 409As, through the same checks as adding them.
+    - Delete a record entered by mistake. This is refused, with the reason, while anything refers to it; issued securities with transactions are corrected with a cancellation or repurchase instead.
+    - Every edit and delete is in the change log.
   - **Equity statements** per holder: holdings, vesting, cost to exercise, spread at the 409A, the next 12 months of vesting. An HTML page to print or send; nothing is hosted.
   - **Approval and acceptance** per grant: board date and consent, acceptance date and signed agreement, kept in the local data folder. Grants not yet accepted are a dashboard task, and acceptances travel through OCF.
   - **Reports:** the cap table, securities ledger, vesting schedule and stakeholders, as .xlsx on any date.

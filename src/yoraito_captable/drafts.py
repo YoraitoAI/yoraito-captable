@@ -141,6 +141,15 @@ def parse_csv(text: str) -> list[dict]:
     return [dict(row) for row in csv.DictReader(io.StringIO(text), dialect=dialect)]
 
 
+def delete_draft(store: CapTableStore, draft_id: str) -> DraftSet:
+    """Throw away a draft that was not issued (an issued draft is the record of what was issued)."""
+    draft = get_draft(store, draft_id)
+    if draft.status != "in_progress":
+        raise service.CapTableError(f"draft {draft.name!r} was issued; it stays as the record of what was issued")
+    store.delete("draft_sets", draft.id, "draft", draft.company_id, asdict(draft))
+    return draft
+
+
 def save_rows(store: CapTableStore, draft_id: str, rows: list[dict], name: str | None = None,
               plan_id: str | None = None) -> DraftSet:
     draft = get_draft(store, draft_id)
