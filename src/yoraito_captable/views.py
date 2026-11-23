@@ -43,6 +43,29 @@ def findings(records: CompanyRecords, as_of: date) -> dict[str, list[dict]]:
             "notes": [f for f in found if f["severity"] not in ("error", "warning")]}
 
 
+def setup_steps(records: CompanyRecords, health: dict, has_options: bool) -> dict[str, Any]:
+    """The first-setup checklist, in the order Carta's onboarding follows. The plan is optional until there are
+    options to draw from it."""
+    holds = bool(records.issuances or records.grants or records.safes or records.notes)
+    steps = [
+        {"key": "classes", "title": "Share classes", "detail": "Common stock, and preferred or an options class when you have them",
+         "done": bool(records.share_classes), "href": "#/settings/class", "action": "Add classes"},
+        {"key": "stakeholders", "title": "The people and funds who hold equity", "detail": "Founders first, then investors and employees",
+         "done": bool(records.stakeholders), "href": "#/stakeholders/~new", "action": "Add stakeholders"},
+        {"key": "securities", "title": "What they hold", "detail": "Founder stock, option grants, SAFEs and notes",
+         "done": holds, "href": "#/securities/stock", "action": "Issue stock", "alternative": {"href": "#/import", "action": "Import a spreadsheet"}},
+        {"key": "plan", "title": "The equity plan (option pool)", "detail": "Its size, so grants cannot draw more than it has",
+         "done": bool(records.plans), "optional": not has_options, "href": "#/settings/plan", "action": "Add plan"},
+        {"key": "valuation", "title": "The latest 409A valuation", "detail": "Option grants need one on or before their grant date",
+         "done": bool(records.valuations), "optional": not has_options, "href": "#/valuations/~new", "action": "Add valuation"},
+        {"key": "health", "title": "No required fixes in the health checks", "detail": "The checks done by code on everything above",
+         "done": holds and not health["required"], "href": "#/health", "action": "Review"},
+    ]
+    needed = [s for s in steps if not s.get("optional")]
+    return {"steps": steps, "done": sum(1 for s in steps if s["done"]), "total": len(steps),
+            "complete": all(s["done"] for s in needed)}
+
+
 def dashboard(records: CompanyRecords, company_id: str, as_of: date) -> dict[str, Any]:
     ownership = ownership_of(records, company_id, as_of.isoformat())
     fmv = valuation_status(records, as_of)
@@ -99,6 +122,7 @@ def dashboard(records: CompanyRecords, company_id: str, as_of: date) -> dict[str
                           "count": None, "action": "Open plan", "href": "#/settings"})
     return {
         "as_of_date": as_of.isoformat(),
+        "setup": setup_steps(records, health, has_options),
         "tasks": tasks,
         "snapshot": {
             "valuation": fmv,

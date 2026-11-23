@@ -138,6 +138,7 @@ yoraito-captable-mcp
 - **Compliance and anomaly checks** — done by code: options without a current 409A or below FMV, ISOs to non-employees, missing board approvals, expired grants still active, SAFEs without terms
 - **DuckDB storage** — local, no database setup (`~/.yoraito/captable/data.duckdb`); one process writes at a time
 - **Web UI** (`yoraito-captable-web`, localhost only):
+  - **Setup checklist** for a new company, in the order Carta's onboarding follows: share classes (Common and Options in one click), stakeholders, what they hold (or import a spreadsheet), plan, 409A, and a health check with no required fixes. Each step opens the form it needs.
   - **Dashboard:** tasks (409A missing, due or stale; grants without board approval; required fixes; a plan nearly used up) and a snapshot (FMV and its age, fully diluted, plan use, stakeholders, raised).
   - **Cap table** by class and by stakeholder on any date, optionally with the available pool, and an Excel export with formulas.
   - **Stakeholder pages** with vesting, cost to exercise and transactions.

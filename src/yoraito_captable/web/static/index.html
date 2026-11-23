@@ -35,6 +35,7 @@
   color-scheme: dark;
 }
 * { box-sizing: border-box; }
+[hidden] { display: none !important; }
 html, body { margin: 0; }
 body { background: var(--bg); color: var(--text); font: 14px/1.45 var(--font); -webkit-font-smoothing: antialiased; }
 button, input, select { font: inherit; color: inherit; }
@@ -117,6 +118,16 @@ tr.link:hover td { background: var(--sunken); }
 .task.setup .bar { background: var(--accent); }
 .task .t { font-weight: 560; }
 .task .t b { font-variant-numeric: tabular-nums; margin-right: 6px; }
+.setup { margin-bottom: 20px; }
+.setup ol { list-style: none; margin: 0; padding: 0; }
+.setup li { display: grid; grid-template-columns: 28px 1fr auto; gap: 12px; align-items: center; padding: 10px 16px; border-bottom: 1px solid var(--line); }
+.setup li:last-child { border-bottom: 0; }
+.setup .mark { width: 22px; height: 22px; border-radius: 50%; border: 1px solid var(--line-strong); display: grid; place-items: center; font-size: 12px; color: var(--muted); font-variant-numeric: tabular-nums; }
+.setup li.done .mark { background: var(--accent); border-color: var(--accent); color: var(--accent-ink); }
+.setup li.done .what { color: var(--muted); }
+.setup .what small { display: block; color: var(--faint); font-size: 12px; }
+.setup .meter { height: 6px; background: var(--sunken); border-radius: 3px; overflow: hidden; width: 160px; }
+.setup .meter span { display: block; height: 100%; background: var(--accent); }
 .snap { display: flex; flex-direction: column; }
 .snap a { display: block; padding: 12px 16px; border-bottom: 1px solid var(--line); color: var(--text); }
 .snap a:last-child { border-bottom: 0; }
@@ -281,9 +292,10 @@ function form(fields, submitLabel, onSubmit, extra = "") {
   });
   return wrap;
 }
-function addPanel(title, buttonLabel, fields, submitLabel, onSubmit) {
+function addPanel(title, buttonLabel, fields, submitLabel, onSubmit, open = false) {
   const box = document.createElement("details");
   box.className = "add panel";
+  box.open = !!open;
   box.innerHTML = `<summary class="body row spread"><strong>${esc(title)}</strong><span class="btn small">${esc(buttonLabel)}</span></summary><div class="body"></div>`;
   box.lastElementChild.append(form(fields, submitLabel, async v => { await onSubmit(v); box.open = false; }));
   return box;
@@ -354,9 +366,14 @@ pages.dashboard = async main => {
   const d = await api(`/api/companies/${cid()}/dashboard?${q()}`);
   const s = d.snapshot, v = s.valuation;
   const fmvBadge = { current: '<span class="badge ok">Current</span>', due: '<span class="badge attention">Due soon</span>', stale: '<span class="badge required">Stale</span>', missing: '<span class="badge neutral">None</span>' }[v.status];
-  const tasks = d.tasks.length ? d.tasks.map(t => `<div class="task ${t.level}"><span class="bar"></span><span class="t">${t.count !== null ? `<b>${n(t.count)}</b>` : ""}${esc(t.title)}</span><a class="btn small" href="${t.href}">${esc(t.action)}</a></div>`).join("")
+  const setup = d.setup && !d.setup.complete ? d.setup : null;
+  const nextStep = setup ? setup.steps.find(x => !x.done && !x.optional) || setup.steps.find(x => !x.done) : null;
+  const shownTasks = setup ? d.tasks.filter(t => !String(t.code).startsWith("setup-")) : d.tasks;
+  const setupCard = setup ? `<section class="panel setup"><header><h2>Set up ${esc(d.company.name)}</h2><span class="row muted" style="gap:10px">${setup.done} of ${setup.total} done <span class="meter"><span style="width:${Math.round(setup.done / setup.total * 100)}%"></span></span></span></header><ol>${setup.steps.map((x, i) => `<li class="${x.done ? "done" : ""}"><span class="mark">${x.done ? "&#10003;" : i + 1}</span><span class="what">${esc(x.title)}${x.optional && !x.done ? ' <span class="badge neutral">Optional for now</span>' : ""}<small>${esc(x.detail)}</small></span><span class="row" style="gap:6px">${x.done ? "" : `${x.alternative ? `<a class="btn small" href="${x.alternative.href}">${esc(x.alternative.action)}</a>` : ""}<a class="btn small${x === nextStep ? " primary" : ""}" href="${x.href}">${esc(x.action)}</a>`}</span></li>`).join("")}</ol></section>` : "";
+  const tasks = shownTasks.length ? shownTasks.map(t => `<div class="task ${t.level}"><span class="bar"></span><span class="t">${t.count !== null ? `<b>${n(t.count)}</b>` : ""}${esc(t.title)}</span><a class="btn small" href="${t.href}">${esc(t.action)}</a></div>`).join("")
+    : setup ? `<div class="empty"><strong>Nothing else yet</strong>Tasks such as approvals, a 409A that is due and health fixes show here once the setup above is done.</div>`
     : `<div class="empty"><strong>Nothing needs doing</strong>No missing approvals, the 409A is current and the health checks have no required fixes.</div>`;
-  main.innerHTML = `<div class="grid2">
+  main.innerHTML = setupCard + `<div class="grid2">
     <section class="panel"><header><h2>Your tasks</h2><span class="muted">As of ${dateText(d.as_of_date)}</span></header>${tasks}</section>
     <section class="panel snap" aria-label="Snapshot">
       <a href="#/valuations"><span>Latest FMV per share ${fmvBadge}</span><strong>${v.fmv_per_share !== null ? price(v.fmv_per_share) : "Not recorded"}</strong>${v.date ? `<em>${dateText(v.date)}, ${v.age_months} months</em>` : ""}</a>
@@ -406,7 +423,7 @@ pages.captable = async main => {
   if (search) search.oninput = () => main.querySelectorAll("tbody tr").forEach(tr => { tr.hidden = !tr.textContent.toLowerCase().includes(search.value.toLowerCase()); });
 };
 
-pages.stakeholders = async main => {
+pages.stakeholders = async (main, arg) => {
   main.innerHTML = skeleton(5);
   const [{ stakeholders }, c] = await Promise.all([lists("stakeholders"), api(`/api/companies/${cid()}/captable?${q()}`)]);
   const byId = Object.fromEntries(c.stakeholders.map(r => [r.id, r]));
@@ -414,9 +431,9 @@ pages.stakeholders = async main => {
   main.innerHTML = "";
   main.append(addPanel("People and funds who hold equity", "Add stakeholder", [
     { name: "name", label: "Name", required: true },
-    { name: "type", label: "Type", type: "select", required: true, value: "employee", options: ["founder", "employee", "advisor", "investor", "board"].map(x => ({ value: x, label: x })) },
+    { name: "type", label: "Type", type: "select", required: true, value: stakeholders.length ? "employee" : "founder", options: ["founder", "employee", "advisor", "investor", "board"].map(x => ({ value: x, label: x })) },
     { name: "email", label: "Email", type: "email" },
-  ], "Add stakeholder", async v => { await post(`/api/companies/${cid()}/records/stakeholders`, v); toast("Stakeholder added"); render(); }));
+  ], "Add stakeholder", async v => { await post(`/api/companies/${cid()}/records/stakeholders`, v); toast(`${v.name} added`); location.hash = "#/stakeholders/~new"; render(); }, arg === "~new" || !stakeholders.length));
   const panel = document.createElement("section"); panel.className = "panel"; panel.style.marginTop = "20px";
   panel.innerHTML = table([{ label: "Name" }, { label: "Type" }, { label: "Email" }, { label: "Fully diluted", n: 1 }, { label: "%", n: 1 }, { label: "ID" }], rows, "<strong>No stakeholders yet</strong>Add the founders first, then investors and employees.");
   main.append(panel);
@@ -441,16 +458,16 @@ pages.stakeholder = async (main, id) => {
   setTitle(d.stakeholder.name);
   recs[`stakeholders:${id}`] = d.stakeholder;
   const r = d.row || {};
-  const grants = d.grants.map(g => `<tr><td>${esc(g.type.toUpperCase())}<div class="mono">${esc(g.id)}</div></td><td>${dateText(g.grant_date)}</td><td class="n">${n(g.quantity)}</td><td class="n">${n(g.vested)}</td><td class="n">${n(g.unvested)}</td><td class="n">${n(g.exercised)}</td><td class="n">${g.exercise_price ? price(g.exercise_price) : ""}</td><td class="n">${g.exercisable ? money(g.cost_to_exercise) : ""}</td><td class="n">${g.value_at_fmv ? money(g.value_at_fmv) : ""}</td><td>${g.board_approval_date ? dateText(g.board_approval_date) : '<span class="badge attention">Missing</span>'}${g.board_consent_document ? ` <a href="/api/companies/${cid()}/documents/${encodeURIComponent(g.board_consent_document)}">consent</a>` : ""}</td><td>${g.accepted_date ? dateText(g.accepted_date) : '<span class="badge neutral">Not yet</span>'}${g.agreement_document ? ` <a href="/api/companies/${cid()}/documents/${encodeURIComponent(g.agreement_document)}">signed</a>` : ""}</td><td class="row" style="flex-wrap:nowrap"><button class="btn small" data-approve="${esc(g.id)}">Approval</button>${g.exercisable ? `<button class="btn small" data-act="exercise" data-id="${esc(g.id)}" data-max="${g.exercisable}">Exercise</button>` : ""}${g.status === "active" && g.vested + g.unvested > g.exercised ? `<button class="btn small" data-act="cancel" data-id="${esc(g.id)}">Cancel</button>` : ""}</td></tr>`);
+  const grants = d.grants.map(g => `<tr><td>${esc(g.type.toUpperCase())}<div class="mono">${esc(g.id)}</div><div class="row" style="flex-wrap:nowrap;gap:6px;margin-top:6px"><button class="btn small" data-approve="${esc(g.id)}">Approval</button>${g.exercisable ? `<button class="btn small" data-act="exercise" data-id="${esc(g.id)}" data-max="${g.exercisable}">Exercise</button>` : ""}${g.status === "active" && g.vested + g.unvested > g.exercised ? `<button class="btn small" data-act="cancel" data-id="${esc(g.id)}">Cancel</button>` : ""}</div></td><td>${dateText(g.grant_date)}</td><td class="n">${n(g.quantity)}</td><td class="n">${n(g.vested)}</td><td class="n">${n(g.unvested)}</td><td class="n">${n(g.exercised)}</td><td class="n">${g.exercise_price ? price(g.exercise_price) : ""}</td><td class="n">${g.exercisable ? money(g.cost_to_exercise) : ""}</td><td class="n">${g.value_at_fmv ? money(g.value_at_fmv) : ""}</td><td>${g.board_approval_date ? dateText(g.board_approval_date) : '<span class="badge attention">Missing</span>'}${g.board_consent_document ? ` <a href="/api/companies/${cid()}/documents/${encodeURIComponent(g.board_consent_document)}">consent</a>` : ""}</td><td>${g.accepted_date ? dateText(g.accepted_date) : '<span class="badge neutral">Not yet</span>'}${g.agreement_document ? ` <a href="/api/companies/${cid()}/documents/${encodeURIComponent(g.agreement_document)}">signed</a>` : ""}</td></tr>`);
   const stock = d.stock.map(s => `<tr><td>${esc(s.share_class)}<div class="mono">${esc(s.id)}</div></td><td>${esc(s.certificate)}</td><td>${dateText(s.issue_date)}</td><td class="n">${n(s.quantity)}</td><td class="n">${n(s.held)}</td><td class="n">${price(s.price_per_share)}</td></tr>`);
   const txns = d.transactions.map(t => `<tr><td>${dateText(t.date)}</td><td>${esc(t.kind)}</td><td class="mono">${esc(t.security_id)}</td><td class="n">${n(t.quantity)}</td><td class="n">${t.price_per_share ? price(t.price_per_share) : ""}</td></tr>`);
   main.innerHTML = `<div class="row spread"><p class="lead" style="margin:0">${esc(cap(d.stakeholder.type))}${d.stakeholder.email ? ", " + esc(d.stakeholder.email) : ""}. <a href="#/stakeholders">All stakeholders</a></p><div class="row"><button class="btn" type="button" data-edit="stakeholders:${esc(id)}">Edit</button><button class="btn" type="button" data-del="stakeholders:${esc(id)}">Delete</button><a class="btn" target="_blank" rel="noopener" href="/api/companies/${cid()}/stakeholders/${encodeURIComponent(id)}/statement.html?${q()}">Equity statement</a></div></div>
     <div class="totals"><div><span>Fully diluted</span><strong>${n(r.shares || 0)}</strong></div><div><span>Of the company</span><strong>${pct(r.percentage || 0)}</strong></div><div><span>Outstanding</span><strong>${n(r.issued || 0)}</strong></div><div><span>Vested</span><strong>${n(r.vested || 0)}</strong></div>${d.fmv_per_share ? `<div><span>409A FMV</span><strong>${price(d.fmv_per_share)}</strong></div>` : ""}</div>
     <div class="stack">
-    <section class="panel"><header><h2>Grants</h2></header>${table([{ label: "Grant" }, { label: "Granted" }, { label: "Quantity", n: 1 }, { label: "Vested", n: 1 }, { label: "Unvested", n: 1 }, { label: "Exercised", n: 1 }, { label: "Exercise price", n: 1 }, { label: "Cost to exercise", n: 1, title: "Vested, unexercised options x exercise price" }, { label: "Spread at FMV", n: 1, title: "(FMV - exercise price) x exercisable options" }, { label: "Board approval" }, { label: "Accepted" }, { label: "" }], grants, "No grants.")}
+    <section class="panel"><header><h2>Grants</h2></header>${table([{ label: "Grant" }, { label: "Granted" }, { label: "Quantity", n: 1 }, { label: "Vested", n: 1 }, { label: "Unvested", n: 1 }, { label: "Exercised", n: 1 }, { label: "Exercise price", n: 1 }, { label: "Cost to exercise", n: 1, title: "Vested, unexercised options x exercise price" }, { label: "Spread at FMV", n: 1, title: "(FMV - exercise price) x exercisable options" }, { label: "Board approval" }, { label: "Accepted" }], grants, "No grants.")}
       ${d.grants.filter(g => g.vesting_months).map(g => `<div class="body"><div class="muted" style="font-size:12px">${esc(g.type.toUpperCase())} ${esc(g.id)}: ${g.cliff_months}-month cliff, ${g.vesting_months} months in all</div>${vestingChart(g)}</div>`).join("")}</section>
-    <section class="panel"><header><h2>Stock</h2></header>${table([{ label: "Class" }, { label: "Certificate" }, { label: "Issued" }, { label: "Quantity", n: 1 }, { label: "Held now", n: 1 }, { label: "Price paid", n: 1 }], stock, "No stock issued.")}</section>
-    <section class="panel"><header><h2>Transactions</h2></header>${table([{ label: "Date" }, { label: "Kind" }, { label: "Security" }, { label: "Quantity", n: 1 }, { label: "Price", n: 1 }], txns, "No transactions.")}</section>
+    ${stock.length ? `<section class="panel"><header><h2>Stock</h2></header>${table([{ label: "Class" }, { label: "Certificate" }, { label: "Issued" }, { label: "Quantity", n: 1 }, { label: "Held now", n: 1 }, { label: "Price paid", n: 1 }], stock, "")}</section>` : ""}
+    ${txns.length ? `<section class="panel"><header><h2>Transactions</h2></header>${table([{ label: "Date" }, { label: "Kind" }, { label: "Security" }, { label: "Quantity", n: 1 }, { label: "Price", n: 1 }], txns, "")}</section>` : ""}
     </div>`;
   main.querySelectorAll("[data-act]").forEach(b => b.onclick = () => transactionDialog(b.dataset.act, b.dataset.id, b.dataset.max));
   main.querySelectorAll("[data-approve]").forEach(b => b.onclick = () => approvalDialog(b.dataset.approve));
@@ -808,7 +825,7 @@ pages.reports = async main => {
   $("#a718").append(f);
 };
 
-pages.valuations = async main => {
+pages.valuations = async (main, arg) => {
   main.innerHTML = skeleton(4);
   const { valuations } = await lists("valuations");
   const sorted = [...valuations].sort((a, b) => a.date < b.date ? 1 : -1);
@@ -820,7 +837,7 @@ pages.valuations = async main => {
     { name: "valuation_date", label: "Valuation date", type: "date", required: true, value: state.asOf },
     { name: "provider", label: "Provider" },
     { name: "methodology", label: "Method", placeholder: "OPM backsolve" },
-  ], "Add valuation", async v => { await post(`/api/companies/${cid()}/records/valuations`, v); toast("Valuation added"); render(); }));
+  ], "Add valuation", async v => { await post(`/api/companies/${cid()}/records/valuations`, v); toast("Valuation added"); location.hash = "#/valuations"; render(); }, arg === "~new" || !valuations.length));
   const p = document.createElement("section"); p.className = "panel"; p.style.marginTop = "20px";
   p.innerHTML = table([{ label: "Date" }, { label: "FMV per share", n: 1 }, { label: "Provider" }, { label: "Method" }, { label: "Age", n: 1 }, { label: "" }], rows, "<strong>No 409A recorded</strong>Option grants need one on or before their grant date.");
   main.append(p);
@@ -854,19 +871,40 @@ pages.activity = async main => {
   main.innerHTML = `<p class="lead">Every write, latest first, with where it came from: the web app, the CLI or an AI client over MCP.</p><section class="panel">${table(["When", "From", "Change", "What", "ID"], rows, "No changes recorded yet.")}</section>`;
 };
 
-pages.settings = async main => {
+pages.settings = async (main, arg) => {
   main.innerHTML = skeleton(5);
   const l = await lists("share-classes", "plans", "rounds");
   main.innerHTML = '<div class="stack" id="set"></div>';
   const set = $("#set", main);
   set.append(addPanel("Share classes", "Add class", [
-    { name: "name", label: "Name", required: true, placeholder: "Series Seed Preferred" },
+    { name: "name", label: "Name", required: true, placeholder: "Common, or Series Seed Preferred" },
     { name: "type", label: "Type", type: "select", required: true, value: "common", options: ["common", "preferred", "option", "rsu", "rsa", "warrant"].map(x => ({ value: x, label: x })) },
     { name: "authorized_shares", label: "Authorized shares", type: "number", min: 0 },
     { name: "issue_price", label: "Original issue price", type: "number", step: "any", min: 0, help: "Preferred: the liquidation preference is per share at this price" },
     { name: "liquidation_pref", label: "Preference multiple", type: "number", step: "any", min: 0, value: 1 },
     { name: "conversion_ratio", label: "Conversion ratio", type: "number", step: "any", min: 0, value: 1, help: "Common shares per preferred share" },
-  ], "Add class", async v => { await post(`/api/companies/${cid()}/records/share-classes`, v); toast("Class added"); render(); }));
+  ], "Add class", async v => { await post(`/api/companies/${cid()}/records/share-classes`, v); toast("Class added"); render(); }, arg === "class" && l["share-classes"].length > 0));
+  if (!l["share-classes"].length) {
+    const quick = document.createElement("section"); quick.className = "panel";
+    quick.innerHTML = `<div class="body row spread"><span>Most companies start with <strong>Common</strong> stock and an <strong>Options</strong> class for the plan's grants. Add preferred when you raise a priced round.</span><button class="btn primary" type="button" id="quickclasses">Add Common and Options</button></div>`;
+    set.append(quick);
+    $("#quickclasses", quick).onclick = async e => {
+      e.target.disabled = true;
+      try {
+        await post(`/api/companies/${cid()}/records/share-classes`, { name: "Common", type: "common" });
+        await post(`/api/companies/${cid()}/records/share-classes`, { name: "Options", type: "option" });
+        toast("Common and Options added"); render();
+      } catch (err) { toast(err.message); e.target.disabled = false; }
+    };
+  }
+  const classForm = set.querySelector("details.add form");
+  if (classForm) {
+    // Preference, original price and conversion are terms of preferred stock: shown for preferred only.
+    const preferredOnly = ["issue_price", "liquidation_pref", "conversion_ratio"].map(name => classForm.querySelector(`[data-name="${name}"]`));
+    const toggle = () => preferredOnly.forEach(el => { if (el) el.hidden = classForm.elements.type.value !== "preferred"; });
+    classForm.elements.type.addEventListener("change", toggle); toggle();
+    if (arg === "class") classForm.closest("details").open = true;
+  }
   const cls = document.createElement("section"); cls.className = "panel";
   cls.innerHTML = table([{ label: "Class" }, { label: "Type" }, { label: "Authorized", n: 1 }, { label: "Issue price", n: 1 }, { label: "Preference", n: 1 }, { label: "Conversion", n: 1 }, { label: "ID" }, { label: "" }],
     l["share-classes"].map(c => `<tr><td><span class="dot" style="background:${color(c.name)}"></span>${esc(c.name)}</td><td>${esc(c.type)}</td><td class="n">${n(c.authorized_shares || "")}</td><td class="n">${c.issue_price ? price(c.issue_price) : ""}</td><td class="n">${c.liquidation_pref}x</td><td class="n">${c.conversion_ratio}</td><td class="mono">${esc(c.id)}</td>${rowActions("share-classes", c)}</tr>`), "No share classes yet.");
@@ -876,7 +914,7 @@ pages.settings = async main => {
     { name: "authorized_shares", label: "Authorized shares", type: "number", min: 1, required: true },
     { name: "share_class_id", label: "Class issued on exercise", type: "select", options: opts(l["share-classes"].filter(c => c.type === "common")) },
     { name: "board_approval_date", label: "Board approval date", type: "date" },
-  ], "Add plan", async v => { await post(`/api/companies/${cid()}/records/plans`, v); toast("Plan added"); render(); }));
+  ], "Add plan", async v => { await post(`/api/companies/${cid()}/records/plans`, v); toast("Plan added"); render(); }, arg === "plan"));
   const plans = document.createElement("section"); plans.className = "panel";
   plans.innerHTML = table([{ label: "Plan" }, { label: "Authorized", n: 1 }, { label: "Outstanding", n: 1 }, { label: "Exercised", n: 1 }, { label: "Returned", n: 1 }, { label: "Available", n: 1 }, { label: "" }],
     l.plans.map(p => `<tr><td>${esc(p.name)}</td><td class="n">${n(p.authorized)}</td><td class="n">${n(p.outstanding)}</td><td class="n">${n(p.exercised)}</td><td class="n">${n(p.returned)}</td><td class="n">${p.available < 0 ? `<span class="badge required">${n(p.available)}</span>` : n(p.available)}</td>${rowActions("plans", p)}</tr>`), "No equity plan yet. Grants drawn from a plan cannot exceed what it has left.");
@@ -887,7 +925,7 @@ pages.settings = async main => {
     { name: "price_per_share", label: "Price per share", type: "number", step: "any", min: 0 },
     { name: "pre_money", label: "Pre-money valuation", type: "number", step: "any", min: 0 },
     { name: "share_class_id", label: "Class issued", type: "select", options: opts(l["share-classes"].filter(c => c.type === "preferred")) },
-  ], "Add round", async v => { await post(`/api/companies/${cid()}/records/rounds`, v); toast("Round added"); render(); }));
+  ], "Add round", async v => { await post(`/api/companies/${cid()}/records/rounds`, v); toast("Round added"); render(); }, arg === "round"));
   const rounds = document.createElement("section"); rounds.className = "panel";
   rounds.innerHTML = table([{ label: "Round" }, { label: "Closed" }, { label: "Price", n: 1 }, { label: "Pre-money", n: 1 }, { label: "" }],
     l.rounds.map(r => `<tr><td>${esc(r.name)}</td><td>${dateText(r.close_date)}</td><td class="n">${price(r.price_per_share)}</td><td class="n">${money(r.pre_money)}</td>${rowActions("rounds", r)}</tr>`), "No rounds yet.");
@@ -899,7 +937,7 @@ const titles = { reports: "Reports", scenarios: "Scenarios", compliance: "Compli
 function setTitle(text) { const h = $("#title"); if (h) h.textContent = text; document.title = `${text} · yoraito-captable`; }
 
 function welcome(main) {
-  main.innerHTML = `<div class="welcome"><h1>Set up your first company</h1><p class="lead">The cap table is kept in a DuckDB file on this computer. Add the company, then its share classes, stakeholders and securities.</p><div class="panel"><div class="body" id="w"></div></div></div>`;
+  main.innerHTML = `<div class="welcome"><h1>Set up your first company</h1><p class="lead">The cap table is kept on this computer, in your own data folder. Add the company first; a checklist then takes you through its share classes, the people who hold equity and what they hold. Already have a cap table in a spreadsheet or another tool? Add the company, then use Import.</p><div class="panel"><div class="body" id="w"></div></div></div>`;
   $("#w").append(createCompanyForm());
 }
 function createCompanyForm() {
@@ -937,7 +975,7 @@ async function render() {
     main.innerHTML = `<div class="top"><h1 id="title">New company</h1></div><div class="panel"><div class="body" id="w"></div></div>`;
     $("#w").append(createCompanyForm()); return;
   }
-  const name = page === "stakeholders" && arg ? "stakeholder" : page;
+  const name = page === "stakeholders" && arg && arg !== "~new" ? "stakeholder" : page;
   const handler = pages[name] || pages.dashboard;
   main.innerHTML = "";
   const top = document.createElement("div"); top.className = "top";
