@@ -103,3 +103,12 @@ def test_web_and_cli_add_it_to_a_draft(capsys, tmp_path, co):
     finally:
         store.close()
     assert (row["stakeholder_id"], row["grant_type"], row["vesting"], row["cliff_months"]) == (ana, "iso", "4y1c", 12)
+
+
+def test_the_class_comes_from_the_company_when_the_agreement_has_none(co):
+    store, c, ana = co
+    proposal = propose(store, c, "ana.docx", docx(AGREEMENT))
+    # The fixture company has one options class, "Options": an ISO goes there, and the proposal says why.
+    assert proposal["fields"]["share_class"] == {"value": "Options", "by": "company", "source": "the company's only options class"}
+    service.add_share_class(store, c, "Options B", "option")
+    assert "share_class" not in propose(store, c, "ana.docx", docx(AGREEMENT))["fields"]       # two: no guess
