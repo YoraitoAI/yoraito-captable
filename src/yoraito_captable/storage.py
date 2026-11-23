@@ -186,6 +186,11 @@ class CapTableStore:
             "INSERT INTO changes (id, changed_at, source, action, entity, entity_id, company_id, data) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
             [uuid.uuid4().hex, datetime.now(), self.source, action, entity, entity_id, company_id, payload])
 
+    def delete(self, table: str, record_id: str, entity: str, company_id: str | None, data: Any = None) -> None:
+        """Remove one row; the change log keeps what it was."""
+        self.conn.execute(f"DELETE FROM {table} WHERE id = ?", [record_id])
+        self.record_change("deleted", entity, record_id, company_id, data)
+
     def get_changes(self, company_id: str | None = None, limit: int = 200):
         """The latest changes first, for one company or all."""
         if company_id:

@@ -250,6 +250,44 @@ def company_add_record(company_id: str, what: str, body: dict):
     return _json(asdict(record))
 
 
+@app.post("/api/companies/{company_id}/records/{what}/{record_id}")
+def company_update_record(company_id: str, what: str, record_id: str, body: dict):
+    """Correct a stakeholder, share class, plan, round or valuation: the JSON fields to change, checked like an add."""
+    from dataclasses import asdict
+    from yoraito_captable import service
+    if what not in service.UPDATES:
+        raise HTTPException(status_code=404, detail=f"cannot edit {what!r}; choose one of {', '.join(service.UPDATES)}")
+    function = service.UPDATES[what]
+    first = next(iter(inspect_params(function)))
+    return _json(asdict(_call(function, body, **{first: record_id, "company_id": company_id})))
+
+
+@app.delete("/api/companies/{company_id}/records/{what}/{record_id}")
+def company_delete_record(company_id: str, what: str, record_id: str):
+    """Delete a record entered by mistake; refused, with the reason, when anything refers to it."""
+    from yoraito_captable import service
+    store = CapTableStore(source="web")
+    try:
+        record = service.delete_record(store, what, record_id, company_id)
+    except service.CapTableError as error:
+        raise HTTPException(status_code=400, detail=str(error)) from None
+    finally:
+        store.close()
+    return {"deleted": record.id, "what": what}
+
+
+@app.delete("/api/companies/{company_id}/drafts/{draft_id}")
+def company_delete_draft(company_id: str, draft_id: str):
+    _own_draft(company_id, draft_id)
+    _drafts(lambda d, store: d.delete_draft(store, draft_id))
+    return {"deleted": draft_id}
+
+
+def inspect_params(function):
+    import inspect
+    return [name for name in inspect.signature(function).parameters if name != "store"]
+
+
 @app.post("/api/companies/{company_id}/transactions")
 def company_transaction(company_id: str, body: dict):
     """Record an exercise, cancel, expire, repurchase or transfer: ``kind`` plus the service function's arguments."""

@@ -294,6 +294,50 @@ function table(head, rows, empty) {
   return `<div class="tablewrap"><table><thead><tr>${head.map(h => `<th${h.n ? ' class="n"' : ""}${h.title ? ` title="${esc(h.title)}"` : ""}>${esc(h.label ?? h)}</th>`).join("")}</tr></thead><tbody>${rows.join("")}</tbody></table></div>`;
 }
 
+/* Corrections: Edit opens the record's fields; Delete removes a record entered by mistake (refused, with the
+   reason, when anything refers to it). Records are kept by "what:id" while a page is on screen. */
+const recs = {};
+const editFields = {
+  stakeholders: [{ name: "name", label: "Name", required: true }, { name: "type", label: "Type", type: "select", required: true, options: ["founder", "employee", "advisor", "investor", "board"].map(x => ({ value: x, label: x })) }, { name: "email", label: "Email", type: "email" }],
+  "share-classes": [{ name: "name", label: "Name", required: true }, { name: "authorized_shares", label: "Authorized shares", type: "number", min: 0 }, { name: "issue_price", label: "Original issue price", type: "number", step: "any", min: 0 }, { name: "liquidation_pref", label: "Preference multiple", type: "number", step: "any", min: 0 }, { name: "conversion_ratio", label: "Conversion ratio", type: "number", step: "any", min: 0 }],
+  plans: [{ name: "name", label: "Name", required: true }, { name: "authorized_shares", label: "Authorized shares", type: "number", min: 1, help: "Raise it to top up the pool; it cannot go below what is granted" }, { name: "board_approval_date", label: "Board approval date", type: "date" }],
+  rounds: [{ name: "name", label: "Name", required: true }, { name: "close_date", label: "Close date", type: "date" }, { name: "price_per_share", label: "Price per share", type: "number", step: "any", min: 0 }, { name: "pre_money", label: "Pre-money valuation", type: "number", step: "any", min: 0 }],
+  valuations: [{ name: "fmv_per_share", label: "FMV per share", type: "number", step: "any", min: 0, required: true }, { name: "valuation_date", label: "Valuation date", type: "date", required: true }, { name: "provider", label: "Provider" }, { name: "methodology", label: "Method" }],
+};
+const recordValue = (what, r, f) => what === "valuations" && f === "valuation_date" ? r.date : what === "plans" && f === "authorized_shares" ? (r.authorized ?? r.authorized_shares) : r[f];
+function rowActions(what, r, canEdit = true) {
+  recs[`${what}:${r.id}`] = r;
+  return `<td class="row" style="flex-wrap:nowrap;gap:6px;justify-content:flex-end">${canEdit && editFields[what] ? `<button class="btn small" type="button" data-edit="${what}:${esc(r.id)}">Edit</button>` : ""}<button class="btn small" type="button" data-del="${what}:${esc(r.id)}">Delete</button></td>`;
+}
+function editDialog(what, r) {
+  const dlg = document.createElement("dialog");
+  dlg.className = "panel"; dlg.style.cssText = "padding:0;max-width:640px;width:calc(100% - 32px);color:var(--text);background:var(--surface)";
+  dlg.innerHTML = `<header><h2>Edit ${esc(r.name || dateText(r.date) || r.id)}</h2><button class="btn small" type="button" data-close>Close</button></header><div class="body"></div>`;
+  const fields = editFields[what].map(f => ({ ...f, value: recordValue(what, r, f.name) ?? "" }));
+  dlg.lastElementChild.append(form(fields, "Save", async v => {
+    await post(`/api/companies/${cid()}/records/${what}/${encodeURIComponent(r.id)}`, v); dlg.close(); toast("Saved"); render();
+  }));
+  dlg.querySelector("[data-close]").onclick = () => dlg.close();
+  dlg.addEventListener("close", () => dlg.remove());
+  document.body.append(dlg); dlg.showModal();
+}
+async function deleteRecord(what, r) {
+  const label = r.name || (r.date ? `the ${dateText(r.date)} entry` : r.id);
+  if (!confirm(`Delete ${label}? Use this for a record entered by mistake. The activity log keeps what it was.`)) return;
+  try {
+    const path = what === "drafts" ? `/api/companies/${cid()}/drafts/${encodeURIComponent(r.id)}` : `/api/companies/${cid()}/records/${what}/${encodeURIComponent(r.id)}`;
+    await api(path, { method: "DELETE" }); toast("Deleted"); render();
+  } catch (e) { toast(e.message); }
+}
+document.addEventListener("click", e => {
+  const b = e.target.closest("[data-edit],[data-del]");
+  if (!b) return;
+  e.preventDefault(); e.stopPropagation();
+  const key = b.dataset.edit || b.dataset.del, [what] = key.split(":");
+  const r = recs[key]; if (!r) return;
+  if (b.dataset.edit) editDialog(what, r); else deleteRecord(what, r);
+}, true);
+
 /* Records shared by several pages, fetched per render. */
 async function lists(...what) {
   const out = {};
@@ -395,11 +439,12 @@ pages.stakeholder = async (main, id) => {
   main.innerHTML = skeleton(6);
   const d = await api(`/api/companies/${cid()}/stakeholders/${encodeURIComponent(id)}?${q()}`);
   setTitle(d.stakeholder.name);
+  recs[`stakeholders:${id}`] = d.stakeholder;
   const r = d.row || {};
   const grants = d.grants.map(g => `<tr><td>${esc(g.type.toUpperCase())}<div class="mono">${esc(g.id)}</div></td><td>${dateText(g.grant_date)}</td><td class="n">${n(g.quantity)}</td><td class="n">${n(g.vested)}</td><td class="n">${n(g.unvested)}</td><td class="n">${n(g.exercised)}</td><td class="n">${g.exercise_price ? price(g.exercise_price) : ""}</td><td class="n">${g.exercisable ? money(g.cost_to_exercise) : ""}</td><td class="n">${g.value_at_fmv ? money(g.value_at_fmv) : ""}</td><td>${g.board_approval_date ? dateText(g.board_approval_date) : '<span class="badge attention">Missing</span>'}${g.board_consent_document ? ` <a href="/api/companies/${cid()}/documents/${encodeURIComponent(g.board_consent_document)}">consent</a>` : ""}</td><td>${g.accepted_date ? dateText(g.accepted_date) : '<span class="badge neutral">Not yet</span>'}${g.agreement_document ? ` <a href="/api/companies/${cid()}/documents/${encodeURIComponent(g.agreement_document)}">signed</a>` : ""}</td><td class="row" style="flex-wrap:nowrap"><button class="btn small" data-approve="${esc(g.id)}">Approval</button>${g.exercisable ? `<button class="btn small" data-act="exercise" data-id="${esc(g.id)}" data-max="${g.exercisable}">Exercise</button>` : ""}${g.status === "active" && g.vested + g.unvested > g.exercised ? `<button class="btn small" data-act="cancel" data-id="${esc(g.id)}">Cancel</button>` : ""}</td></tr>`);
   const stock = d.stock.map(s => `<tr><td>${esc(s.share_class)}<div class="mono">${esc(s.id)}</div></td><td>${esc(s.certificate)}</td><td>${dateText(s.issue_date)}</td><td class="n">${n(s.quantity)}</td><td class="n">${n(s.held)}</td><td class="n">${price(s.price_per_share)}</td></tr>`);
   const txns = d.transactions.map(t => `<tr><td>${dateText(t.date)}</td><td>${esc(t.kind)}</td><td class="mono">${esc(t.security_id)}</td><td class="n">${n(t.quantity)}</td><td class="n">${t.price_per_share ? price(t.price_per_share) : ""}</td></tr>`);
-  main.innerHTML = `<div class="row spread"><p class="lead" style="margin:0">${esc(cap(d.stakeholder.type))}${d.stakeholder.email ? ", " + esc(d.stakeholder.email) : ""}. <a href="#/stakeholders">All stakeholders</a></p><a class="btn" target="_blank" rel="noopener" href="/api/companies/${cid()}/stakeholders/${encodeURIComponent(id)}/statement.html?${q()}">Equity statement</a></div>
+  main.innerHTML = `<div class="row spread"><p class="lead" style="margin:0">${esc(cap(d.stakeholder.type))}${d.stakeholder.email ? ", " + esc(d.stakeholder.email) : ""}. <a href="#/stakeholders">All stakeholders</a></p><div class="row"><button class="btn" type="button" data-edit="stakeholders:${esc(id)}">Edit</button><button class="btn" type="button" data-del="stakeholders:${esc(id)}">Delete</button><a class="btn" target="_blank" rel="noopener" href="/api/companies/${cid()}/stakeholders/${encodeURIComponent(id)}/statement.html?${q()}">Equity statement</a></div></div>
     <div class="totals"><div><span>Fully diluted</span><strong>${n(r.shares || 0)}</strong></div><div><span>Of the company</span><strong>${pct(r.percentage || 0)}</strong></div><div><span>Outstanding</span><strong>${n(r.issued || 0)}</strong></div><div><span>Vested</span><strong>${n(r.vested || 0)}</strong></div>${d.fmv_per_share ? `<div><span>409A FMV</span><strong>${price(d.fmv_per_share)}</strong></div>` : ""}</div>
     <div class="stack">
     <section class="panel"><header><h2>Grants</h2></header>${table([{ label: "Grant" }, { label: "Granted" }, { label: "Quantity", n: 1 }, { label: "Vested", n: 1 }, { label: "Unvested", n: 1 }, { label: "Exercised", n: 1 }, { label: "Exercise price", n: 1 }, { label: "Cost to exercise", n: 1, title: "Vested, unexercised options x exercise price" }, { label: "Spread at FMV", n: 1, title: "(FMV - exercise price) x exercisable options" }, { label: "Board approval" }, { label: "Accepted" }, { label: "" }], grants, "No grants.")}
@@ -472,9 +517,9 @@ pages.securities = async (main, tab = "grants") => {
       { name: "board_approval_date", label: "Board approval date", type: "date", help: "Checks flag grants without one" },
       { name: "expiration_date", label: "Expires", type: "date" },
     ], "Issue grant", async v => { await post(`/api/companies/${cid()}/records/grants`, v); await done("Grant issued")(); }));
-    const rows = l.grants.map(g => `<tr class="link" data-href="#/stakeholders/${encodeURIComponent(g.stakeholder_id)}"><td>${esc(names[g.stakeholder_id] || g.stakeholder_id)}</td><td>${esc(String(g.grant_type).toUpperCase())}</td><td>${esc(classes[g.share_class_id] || "")}</td><td class="n">${n(g.quantity)}</td><td class="n">${g.exercise_price ? price(g.exercise_price) : ""}</td><td>${dateText(g.grant_date)}</td><td>${g.board_approval_date ? dateText(g.board_approval_date) : '<span class="badge attention">Missing</span>'}</td><td class="mono">${esc(g.id)}</td></tr>`);
+    const rows = l.grants.map(g => `<tr class="link" data-href="#/stakeholders/${encodeURIComponent(g.stakeholder_id)}"><td>${esc(names[g.stakeholder_id] || g.stakeholder_id)}</td><td>${esc(String(g.grant_type).toUpperCase())}</td><td>${esc(classes[g.share_class_id] || "")}</td><td class="n">${n(g.quantity)}</td><td class="n">${g.exercise_price ? price(g.exercise_price) : ""}</td><td>${dateText(g.grant_date)}</td><td>${g.board_approval_date ? dateText(g.board_approval_date) : '<span class="badge attention">Missing</span>'}</td><td class="mono">${esc(g.id)}</td>${rowActions("grants", g, false)}</tr>`);
     const p = document.createElement("section"); p.className = "panel";
-    p.innerHTML = table([{ label: "Holder" }, { label: "Type" }, { label: "Class" }, { label: "Quantity", n: 1 }, { label: "Exercise price", n: 1 }, { label: "Granted" }, { label: "Board approval" }, { label: "ID" }], rows, "<strong>No grants yet</strong>Use New grant above.");
+    p.innerHTML = table([{ label: "Holder" }, { label: "Type" }, { label: "Class" }, { label: "Quantity", n: 1 }, { label: "Exercise price", n: 1 }, { label: "Granted" }, { label: "Board approval" }, { label: "ID" }, { label: "" }], rows, "<strong>No grants yet</strong>Use New grant above.");
     sec.append(p); p.querySelectorAll("tr.link").forEach(tr => tr.onclick = () => location.hash = tr.dataset.href);
   } else if (tab === "stock") {
     sec.append(addPanel("Issue stock with the price paid", "Issue stock", [
@@ -487,9 +532,9 @@ pages.securities = async (main, tab = "grants") => {
       { name: "certificate", label: "Certificate", placeholder: "CS-1" },
       { name: "board_approval_date", label: "Board approval date", type: "date" },
     ], "Issue stock", async v => { await post(`/api/companies/${cid()}/records/issuances`, v); await done("Stock issued")(); }));
-    const rows = l.issuances.map(s => `<tr><td>${esc(names[s.stakeholder_id] || s.stakeholder_id)}</td><td>${esc(classes[s.share_class_id] || "")}</td><td>${esc(s.certificate)}</td><td class="n">${n(s.quantity)}</td><td class="n">${price(s.price_per_share)}</td><td class="n">${money(s.quantity * s.price_per_share)}</td><td>${dateText(s.issue_date)}</td><td class="mono">${esc(s.id)}</td></tr>`);
+    const rows = l.issuances.map(s => `<tr><td>${esc(names[s.stakeholder_id] || s.stakeholder_id)}</td><td>${esc(classes[s.share_class_id] || "")}</td><td>${esc(s.certificate)}</td><td class="n">${n(s.quantity)}</td><td class="n">${price(s.price_per_share)}</td><td class="n">${money(s.quantity * s.price_per_share)}</td><td>${dateText(s.issue_date)}</td><td class="mono">${esc(s.id)}</td>${rowActions("issuances", s, false)}</tr>`);
     const p = document.createElement("section"); p.className = "panel";
-    p.innerHTML = table([{ label: "Holder" }, { label: "Class" }, { label: "Certificate" }, { label: "Quantity", n: 1 }, { label: "Price", n: 1 }, { label: "Paid", n: 1 }, { label: "Issued" }, { label: "ID" }], rows, "<strong>No stock issued</strong>Founder common and each round's preferred go here.");
+    p.innerHTML = table([{ label: "Holder" }, { label: "Class" }, { label: "Certificate" }, { label: "Quantity", n: 1 }, { label: "Price", n: 1 }, { label: "Paid", n: 1 }, { label: "Issued" }, { label: "ID" }, { label: "" }], rows, "<strong>No stock issued</strong>Founder common and each round's preferred go here.");
     sec.append(p);
   } else if (tab === "convertibles") {
     const investors = people;
@@ -510,10 +555,10 @@ pages.securities = async (main, tab = "grants") => {
       { name: "cap", label: "Conversion cap", type: "number", step: "any", min: 0 },
       { name: "discount", label: "Discount", type: "number", step: "any", min: 0, help: "A fraction: 0.2 for 20%" },
     ], "Add note", async v => { await post(`/api/companies/${cid()}/records/notes`, v); await done("Note added")(); }));
-    const rows = l.safes.map(s => `<tr><td>SAFE</td><td>${esc(names[s.investor_id] || s.investor_id)}</td><td class="n">${money(s.amount)}</td><td class="n">${money(s.cap)}</td><td class="n">${s.discount ? (s.discount * 100).toFixed(1) + "%" : ""}</td><td>${dateText(s.date)}</td><td>${esc(s.status)}</td></tr>`)
-      .concat(l.notes.map(x => `<tr><td>Note</td><td>${esc(names[x.investor_id] || x.investor_id)}</td><td class="n">${money(x.principal)}</td><td class="n">${money(x.conversion_cap)}</td><td class="n">${x.conversion_discount ? (x.conversion_discount * 100).toFixed(1) + "%" : ""}</td><td>${dateText(x.issue_date)}</td><td>${esc(x.status)}</td></tr>`));
+    const rows = l.safes.map(s => `<tr><td>SAFE</td><td>${esc(names[s.investor_id] || s.investor_id)}</td><td class="n">${money(s.amount)}</td><td class="n">${money(s.cap)}</td><td class="n">${s.discount ? (s.discount * 100).toFixed(1) + "%" : ""}</td><td>${dateText(s.date)}</td><td>${esc(s.status)}</td>${rowActions("safes", s, false)}</tr>`)
+      .concat(l.notes.map(x => `<tr><td>Note</td><td>${esc(names[x.investor_id] || x.investor_id)}</td><td class="n">${money(x.principal)}</td><td class="n">${money(x.conversion_cap)}</td><td class="n">${x.conversion_discount ? (x.conversion_discount * 100).toFixed(1) + "%" : ""}</td><td>${dateText(x.issue_date)}</td><td>${esc(x.status)}</td>${rowActions("notes", x, false)}</tr>`));
     const p = document.createElement("section"); p.className = "panel";
-    p.innerHTML = table([{ label: "Kind" }, { label: "Investor" }, { label: "Amount", n: 1 }, { label: "Cap", n: 1 }, { label: "Discount", n: 1 }, { label: "Date" }, { label: "Status" }], rows, "<strong>No SAFEs or notes</strong>They convert at their cap and discount on the cap table.");
+    p.innerHTML = table([{ label: "Kind" }, { label: "Investor" }, { label: "Amount", n: 1 }, { label: "Cap", n: 1 }, { label: "Discount", n: 1 }, { label: "Date" }, { label: "Status" }, { label: "" }], rows, "<strong>No SAFEs or notes</strong>They convert at their cap and discount on the cap table.");
     sec.append(p);
   } else {
     const securities = l.grants.map(g => ({ value: g.id, label: `${names[g.stakeholder_id] || ""}: ${String(g.grant_type).toUpperCase()} ${n(g.quantity)} (${g.id})` }))
@@ -548,9 +593,9 @@ pages.issue = async (main, draftId) => {
     { name: "name", label: "Name", placeholder: "Engineering hires, July" },
     { name: "plan_id", label: "Equity plan", type: "select", options: opts(l.plans, p => `${p.name} (${n(p.available)} left)`) },
   ], "Create draft", async v => { const d = await post(`/api/companies/${cid()}/drafts`, v); location.hash = `#/issue/${d.id}`; }));
-  const rows = drafts.map(d => `<tr class="link" data-href="#/issue/${encodeURIComponent(d.id)}"><td>${esc(d.name)}</td><td>${d.status === "issued" ? '<span class="badge ok">Issued</span>' : '<span class="badge neutral">In progress</span>'}</td><td class="n">${n(d.rows.length)}</td><td>${esc((l.plans.find(p => p.id === d.plan_id) || {}).name || "")}</td><td>${esc(String(d.updated_at).replace("T", " ").slice(0, 16))}</td></tr>`);
+  const rows = drafts.map(d => `<tr class="link" data-href="#/issue/${encodeURIComponent(d.id)}"><td>${esc(d.name)}</td><td>${d.status === "issued" ? '<span class="badge ok">Issued</span>' : '<span class="badge neutral">In progress</span>'}</td><td class="n">${n(d.rows.length)}</td><td>${esc((l.plans.find(p => p.id === d.plan_id) || {}).name || "")}</td><td>${esc(String(d.updated_at).replace("T", " ").slice(0, 16))}</td>${d.status === "in_progress" ? rowActions("drafts", d, false) : "<td></td>"}</tr>`);
   const panel = document.createElement("section"); panel.className = "panel"; panel.style.marginTop = "20px";
-  panel.innerHTML = table([{ label: "Draft" }, { label: "Status" }, { label: "Grants", n: 1 }, { label: "Plan" }, { label: "Last changed" }], rows, "<strong>No drafts yet</strong>Start one with New draft.");
+  panel.innerHTML = table([{ label: "Draft" }, { label: "Status" }, { label: "Grants", n: 1 }, { label: "Plan" }, { label: "Last changed" }, { label: "" }], rows, "<strong>No drafts yet</strong>Start one with New draft.");
   main.append(panel);
   panel.querySelectorAll("tr.link").forEach(tr => tr.onclick = () => location.hash = tr.dataset.href);
 };
@@ -768,7 +813,7 @@ pages.valuations = async main => {
   const { valuations } = await lists("valuations");
   const sorted = [...valuations].sort((a, b) => a.date < b.date ? 1 : -1);
   const age = v => { const a = new Date(v.date + "T00:00:00"), b = new Date(state.asOf + "T00:00:00"); return (b.getFullYear() - a.getFullYear()) * 12 + b.getMonth() - a.getMonth() - (b.getDate() < a.getDate() ? 1 : 0); };
-  const rows = sorted.map((v, i) => { const m = age(v); const badge = i ? "" : m >= 12 ? '<span class="badge required">Stale</span>' : m >= 9 ? '<span class="badge attention">Due soon</span>' : '<span class="badge ok">Current</span>'; return `<tr><td>${dateText(v.date)} ${badge}</td><td class="n">${price(v.fmv_per_share)}</td><td>${esc(v.provider)}</td><td>${esc(v.methodology)}</td><td class="n">${m >= 0 ? m + " months" : "after the as-of date"}</td></tr>`; });
+  const rows = sorted.map((v, i) => { const m = age(v); const badge = i ? "" : m >= 12 ? '<span class="badge required">Stale</span>' : m >= 9 ? '<span class="badge attention">Due soon</span>' : '<span class="badge ok">Current</span>'; return `<tr><td>${dateText(v.date)} ${badge}</td><td class="n">${price(v.fmv_per_share)}</td><td>${esc(v.provider)}</td><td>${esc(v.methodology)}</td><td class="n">${m >= 0 ? m + " months" : "after the as-of date"}</td>${rowActions("valuations", v)}</tr>`; });
   main.innerHTML = `<p class="lead">The latest 409A on or before a grant date sets the lowest exercise price for options. It is due after 9 months and stale after 12, or after a priced round.</p>`;
   main.append(addPanel("409A valuations", "Add valuation", [
     { name: "fmv_per_share", label: "FMV per share", type: "number", step: "any", min: 0, required: true },
@@ -777,7 +822,7 @@ pages.valuations = async main => {
     { name: "methodology", label: "Method", placeholder: "OPM backsolve" },
   ], "Add valuation", async v => { await post(`/api/companies/${cid()}/records/valuations`, v); toast("Valuation added"); render(); }));
   const p = document.createElement("section"); p.className = "panel"; p.style.marginTop = "20px";
-  p.innerHTML = table([{ label: "Date" }, { label: "FMV per share", n: 1 }, { label: "Provider" }, { label: "Method" }, { label: "Age", n: 1 }], rows, "<strong>No 409A recorded</strong>Option grants need one on or before their grant date.");
+  p.innerHTML = table([{ label: "Date" }, { label: "FMV per share", n: 1 }, { label: "Provider" }, { label: "Method" }, { label: "Age", n: 1 }, { label: "" }], rows, "<strong>No 409A recorded</strong>Option grants need one on or before their grant date.");
   main.append(p);
 };
 
@@ -823,8 +868,8 @@ pages.settings = async main => {
     { name: "conversion_ratio", label: "Conversion ratio", type: "number", step: "any", min: 0, value: 1, help: "Common shares per preferred share" },
   ], "Add class", async v => { await post(`/api/companies/${cid()}/records/share-classes`, v); toast("Class added"); render(); }));
   const cls = document.createElement("section"); cls.className = "panel";
-  cls.innerHTML = table([{ label: "Class" }, { label: "Type" }, { label: "Authorized", n: 1 }, { label: "Issue price", n: 1 }, { label: "Preference", n: 1 }, { label: "Conversion", n: 1 }, { label: "ID" }],
-    l["share-classes"].map(c => `<tr><td><span class="dot" style="background:${color(c.name)}"></span>${esc(c.name)}</td><td>${esc(c.type)}</td><td class="n">${n(c.authorized_shares || "")}</td><td class="n">${c.issue_price ? price(c.issue_price) : ""}</td><td class="n">${c.liquidation_pref}x</td><td class="n">${c.conversion_ratio}</td><td class="mono">${esc(c.id)}</td></tr>`), "No share classes yet.");
+  cls.innerHTML = table([{ label: "Class" }, { label: "Type" }, { label: "Authorized", n: 1 }, { label: "Issue price", n: 1 }, { label: "Preference", n: 1 }, { label: "Conversion", n: 1 }, { label: "ID" }, { label: "" }],
+    l["share-classes"].map(c => `<tr><td><span class="dot" style="background:${color(c.name)}"></span>${esc(c.name)}</td><td>${esc(c.type)}</td><td class="n">${n(c.authorized_shares || "")}</td><td class="n">${c.issue_price ? price(c.issue_price) : ""}</td><td class="n">${c.liquidation_pref}x</td><td class="n">${c.conversion_ratio}</td><td class="mono">${esc(c.id)}</td>${rowActions("share-classes", c)}</tr>`), "No share classes yet.");
   set.append(cls);
   set.append(addPanel("Equity plans (option pools)", "Add plan", [
     { name: "name", label: "Name", required: true, placeholder: "2026 Equity Incentive Plan" },
@@ -833,8 +878,8 @@ pages.settings = async main => {
     { name: "board_approval_date", label: "Board approval date", type: "date" },
   ], "Add plan", async v => { await post(`/api/companies/${cid()}/records/plans`, v); toast("Plan added"); render(); }));
   const plans = document.createElement("section"); plans.className = "panel";
-  plans.innerHTML = table([{ label: "Plan" }, { label: "Authorized", n: 1 }, { label: "Outstanding", n: 1 }, { label: "Exercised", n: 1 }, { label: "Returned", n: 1 }, { label: "Available", n: 1 }],
-    l.plans.map(p => `<tr><td>${esc(p.name)}</td><td class="n">${n(p.authorized)}</td><td class="n">${n(p.outstanding)}</td><td class="n">${n(p.exercised)}</td><td class="n">${n(p.returned)}</td><td class="n">${p.available < 0 ? `<span class="badge required">${n(p.available)}</span>` : n(p.available)}</td></tr>`), "No equity plan yet. Grants drawn from a plan cannot exceed what it has left.");
+  plans.innerHTML = table([{ label: "Plan" }, { label: "Authorized", n: 1 }, { label: "Outstanding", n: 1 }, { label: "Exercised", n: 1 }, { label: "Returned", n: 1 }, { label: "Available", n: 1 }, { label: "" }],
+    l.plans.map(p => `<tr><td>${esc(p.name)}</td><td class="n">${n(p.authorized)}</td><td class="n">${n(p.outstanding)}</td><td class="n">${n(p.exercised)}</td><td class="n">${n(p.returned)}</td><td class="n">${p.available < 0 ? `<span class="badge required">${n(p.available)}</span>` : n(p.available)}</td>${rowActions("plans", p)}</tr>`), "No equity plan yet. Grants drawn from a plan cannot exceed what it has left.");
   set.append(plans);
   set.append(addPanel("Financing rounds", "Add round", [
     { name: "name", label: "Name", required: true, placeholder: "Series A" },
@@ -844,8 +889,8 @@ pages.settings = async main => {
     { name: "share_class_id", label: "Class issued", type: "select", options: opts(l["share-classes"].filter(c => c.type === "preferred")) },
   ], "Add round", async v => { await post(`/api/companies/${cid()}/records/rounds`, v); toast("Round added"); render(); }));
   const rounds = document.createElement("section"); rounds.className = "panel";
-  rounds.innerHTML = table([{ label: "Round" }, { label: "Closed" }, { label: "Price", n: 1 }, { label: "Pre-money", n: 1 }],
-    l.rounds.map(r => `<tr><td>${esc(r.name)}</td><td>${dateText(r.close_date)}</td><td class="n">${price(r.price_per_share)}</td><td class="n">${money(r.pre_money)}</td></tr>`), "No rounds yet.");
+  rounds.innerHTML = table([{ label: "Round" }, { label: "Closed" }, { label: "Price", n: 1 }, { label: "Pre-money", n: 1 }, { label: "" }],
+    l.rounds.map(r => `<tr><td>${esc(r.name)}</td><td>${dateText(r.close_date)}</td><td class="n">${price(r.price_per_share)}</td><td class="n">${money(r.pre_money)}</td>${rowActions("rounds", r)}</tr>`), "No rounds yet.");
   set.append(rounds);
 };
 

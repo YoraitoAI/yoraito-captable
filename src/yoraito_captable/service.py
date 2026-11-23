@@ -533,3 +533,169 @@ def _move_shares(store: CapTableStore, issuance: StockIssuance, kind: Transactio
         raise CapTableError(f"stakeholder {source} holds {max(held, 0):,} shares of issuance {issuance.id} on {on}; "
                             f"asked for {int(quantity):,}")
     return _record(store, issuance.company_id, kind, issuance.id, quantity, on, price, source, to_stakeholder_id, note)
+
+
+# ---- corrections: edit and delete -------------------------------------------------------------------------------------
+# A mistake is fixed in place, through the same checks as an add, and the change log keeps the record as it was
+# saved each time. Issued securities are not edited: a wrong grant or issuance with nothing recorded against it can be
+# deleted (it was entered by mistake); anything else is corrected with a transaction (cancel, repurchase, transfer).
+
+KINDS = {
+    "stakeholders": ("stakeholders", "stakeholder", Stakeholder),
+    "share-classes": ("share_classes", "share_class", ShareClass),
+    "plans": ("equity_plans", "plan", EquityPlan),
+    "rounds": ("financing_rounds", "round", FinancingRound),
+    "valuations": ("valuations", "valuation", Valuation),
+    "grants": ("equity_grants", "grant", EquityGrant),
+    "issuances": ("stock_issuances", "issuance", StockIssuance),
+    "safes": ("safes", "safe", SAFE),
+    "notes": ("convertible_notes", "note", ConvertibleNote),
+}
+
+
+def get_record(store: CapTableStore, what: str, record_id: str, company_id: str | None = None):
+    if what not in KINDS:
+        raise CapTableError(f"cannot change {what!r}; choose one of {', '.join(KINDS)}")
+    table, label, cls = KINDS[what]
+    rows = store.conn.execute(f"SELECT * FROM {table} WHERE id = ?", [record_id]).fetchall()
+    cols = [d[0] for d in store.conn.description]
+    if not rows or (company_id and dict(zip(cols, rows[0])).get("company_id") != company_id):
+        raise CapTableError(f"no {label.replace('_', ' ')} {record_id!r}" + (f" in company {company_id!r}" if company_id else ""))
+    return to_record(cls, dict(zip(cols, rows[0])))
+
+
+def _unique(store: CapTableStore, rows: list[dict], name: str, record_id: str, label: str) -> str:
+    name = " ".join((name or "").split())
+    if not name:
+        raise CapTableError(f"a {label} needs a name")
+    if any(_key(row["name"]) == _key(name) and row["id"] != record_id for row in rows):
+        raise CapTableError(f"a {label} named {name!r} already exists in this company")
+    return name
+
+
+def update_stakeholder(store: CapTableStore, stakeholder_id: str, name: str | None = None, type: str | None = None,
+                       email: str | None = None, company_id: str | None = None) -> Stakeholder:
+    s = get_record(store, "stakeholders", stakeholder_id, company_id)
+    if name is not None:
+        s.name = _unique(store, store.get_stakeholders(s.company_id), name, s.id, "stakeholder")
+    if type is not None:
+        s.type = _choice(StakeholderType, type, "stakeholder type")
+    if email is not None:
+        s.email = email.strip()
+    store.save_stakeholder(s)
+    return s
+
+
+def update_share_class(store: CapTableStore, share_class_id: str, name: str | None = None, authorized_shares: int | None = None,
+                       issue_price: float | None = None, liquidation_pref: float | None = None,
+                       conversion_ratio: float | None = None, par_value: float | None = None,
+                       company_id: str | None = None) -> ShareClass:
+    c = get_record(store, "share-classes", share_class_id, company_id)
+    if name is not None:
+        c.name = _unique(store, store.get_share_classes(c.company_id), name, c.id, "share class")
+    if authorized_shares is not None:
+        _positive(authorized_shares, "authorized shares", allow_zero=True)
+        issued = sum(r["quantity"] for r in store.get_issuances(c.company_id) if r["share_class_id"] == c.id)
+        if authorized_shares and issued > authorized_shares:
+            raise CapTableError(f"{issued:,} shares of {c.name} are issued, more than {int(authorized_shares):,}")
+        c.authorized_shares = int(authorized_shares)
+    for field, value, label, zero in (("issue_price", issue_price, "issue price", True), ("liquidation_pref", liquidation_pref,
+                                      "liquidation preference", True), ("conversion_ratio", conversion_ratio, "conversion ratio", False),
+                                      ("par_value", par_value, "par value", True)):
+        if value is not None:
+            _positive(value, label, allow_zero=zero)
+            setattr(c, field, value)
+    store.save_share_class(c)
+    return c
+
+
+def update_plan(store: CapTableStore, plan_id: str, name: str | None = None, authorized_shares: int | None = None,
+                board_approval_date: str | None = None, company_id: str | None = None) -> EquityPlan:
+    """Rename a plan, or change its authorized shares (an increase is a pool top-up); it cannot go below what is used."""
+    p = get_record(store, "plans", plan_id, company_id)
+    if name is not None:
+        p.name = _unique(store, store.get_plans(p.company_id), name, p.id, "equity plan")
+    if authorized_shares is not None:
+        _positive(authorized_shares, "authorized shares")
+        used = p.authorized_shares - pool(store, p.company_id, p.id)["available"]
+        if authorized_shares < used:
+            raise CapTableError(f"{used:,} shares of {p.name} are granted and not returned; it cannot authorize fewer")
+        p.authorized_shares = int(authorized_shares)
+    if board_approval_date is not None:
+        p.board_approval_date = _date(board_approval_date, "board approval date", default_today=False)
+    store.save_plan(p)
+    return p
+
+
+def update_round(store: CapTableStore, round_id: str, name: str | None = None, close_date: str | None = None,
+                 price_per_share: float | None = None, pre_money: float | None = None, company_id: str | None = None) -> FinancingRound:
+    r = get_record(store, "rounds", round_id, company_id)
+    if name is not None:
+        r.name = _unique(store, store.get_rounds(r.company_id), name, r.id, "round")
+    if close_date is not None:
+        r.close_date = _date(close_date, "close date")
+    if price_per_share is not None:
+        _positive(price_per_share, "price per share", allow_zero=True)
+        r.price_per_share = price_per_share
+    if pre_money is not None:
+        r.pre_money = _amount(pre_money, "pre-money valuation", allow_zero=True)
+    store.save_round(r)
+    return r
+
+
+def update_valuation(store: CapTableStore, valuation_id: str, fmv_per_share: float | None = None, valuation_date: str | None = None,
+                     provider: str | None = None, methodology: str | None = None, company_id: str | None = None) -> Valuation:
+    v = get_record(store, "valuations", valuation_id, company_id)
+    if fmv_per_share is not None:
+        _positive(fmv_per_share, "fair market value per share")
+        v.fmv_per_share = fmv_per_share
+    if valuation_date is not None:
+        v.date = _date(valuation_date, "valuation date")
+    if provider is not None:
+        v.provider = provider.strip()
+    if methodology is not None:
+        v.methodology = methodology.strip()
+    store.save_valuation(v)
+    return v
+
+
+UPDATES = {"stakeholders": update_stakeholder, "share-classes": update_share_class, "plans": update_plan,
+           "rounds": update_round, "valuations": update_valuation}
+
+
+def _used_by(store: CapTableStore, what: str, record) -> str | None:
+    """Why a record cannot be deleted, or None when nothing refers to it."""
+    c = record.company_id
+    txs = store.get_transactions(c)
+    if what == "stakeholders":
+        held = [kind for kind, rows, key in (("grants", store.get_grants(c), "stakeholder_id"), ("stock", store.get_issuances(c), "stakeholder_id"),
+                                             ("SAFEs", store.get_safes(c), "investor_id"), ("notes", store.get_notes(c), "investor_id"))
+                if any(r[key] == record.id for r in rows)]
+        if any(record.id in (t["from_stakeholder_id"], t["to_stakeholder_id"]) for t in txs):
+            held.append("transfers")
+        return f"{record.name} has {', '.join(held)}; delete or cancel those first" if held else None
+    if what == "share-classes":
+        used = [kind for kind, rows in (("grants", store.get_grants(c)), ("stock", store.get_issuances(c)), ("plans", store.get_plans(c)),
+                                        ("rounds", store.get_rounds(c))) if any(r.get("share_class_id") == record.id for r in rows)]
+        return f"{record.name} is used by {', '.join(used)}" if used else None
+    if what == "plans":
+        return f"{record.name} has grants drawn from it" if any(r.get("plan_id") == record.id for r in store.get_grants(c)) else None
+    if what == "rounds":
+        return f"{record.name} has stock issued in it" if any(r.get("round_id") == record.id for r in store.get_issuances(c)) else None
+    if what in ("grants", "issuances"):
+        if any(t["security_id"] == record.id for t in txs):
+            return "it has transactions recorded against it; record a cancellation or repurchase instead of deleting it"
+    return None
+
+
+def delete_record(store: CapTableStore, what: str, record_id: str, company_id: str | None = None):
+    """Delete a record entered by mistake. Refused when anything refers to it, with what that is."""
+    record = get_record(store, what, record_id, company_id)
+    reason = _used_by(store, what, record)
+    if reason:
+        raise CapTableError(f"cannot delete: {reason}")
+    table, label, _ = KINDS[what]
+    store.delete(table, record.id, label, record.company_id, record)
+    if what == "grants" and record.vesting_schedule_id:
+        store.conn.execute("DELETE FROM vesting_schedules WHERE id = ?", [record.vesting_schedule_id])
+    return record

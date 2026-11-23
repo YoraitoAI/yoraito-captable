@@ -214,6 +214,16 @@ def main(argv=None):
     tr.add_argument("--from", dest="from_stakeholder", default="")
     tr.add_argument("--note", default="")
 
+    ed = sub.add_parser("edit", help="Correct a stakeholder, share class, plan, round or valuation")
+    ed.add_argument("what", choices=["stakeholders", "share-classes", "plans", "rounds", "valuations"])
+    ed.add_argument("record_id")
+    ed.add_argument("--set", action="append", default=[], metavar="FIELD=VALUE",
+                    help="a field to change, e.g. --set name=\"Ana Ruiz\" --set authorized_shares=1500000")
+    rm_ = sub.add_parser("delete", help="Delete a record entered by mistake (refused when anything refers to it)")
+    rm_.add_argument("what", choices=["stakeholders", "share-classes", "plans", "rounds", "valuations", "grants", "issuances",
+                                      "safes", "notes", "drafts"])
+    rm_.add_argument("record_id")
+
     imp = sub.add_parser("import", help="Load a cap table from the import workbook (.xlsx) or one .csv; previews unless --commit")
     imp.add_argument("company_id")
     imp.add_argument("file")
@@ -319,6 +329,9 @@ def main(argv=None):
     try:
         if args.cmd == "draft":
             _draft_command(args)
+            return
+        if args.cmd in ("edit", "delete"):
+            _correction_command(args)
             return
         if args.cmd == "asc718":
             from .asc718 import expense, expense_xlsx
@@ -623,6 +636,36 @@ def _import_command(args) -> None:
     else:
         print(f"{outcome['errors']} error(s). Nothing was saved.")
         raise SystemExit(1)
+
+
+def _correction_command(args) -> None:
+    import inspect
+    from . import drafts, service
+    store = CapTableStore(source="cli")
+    try:
+        if args.cmd == "delete":
+            if args.what == "drafts":
+                drafts.delete_draft(store, args.record_id)
+            else:
+                service.delete_record(store, args.what, args.record_id)
+            print(f"Deleted {args.what[:-1].replace('-', ' ')} {args.record_id}")
+            return
+        function = service.UPDATES[args.what]
+        params = inspect.signature(function).parameters
+        values = {}
+        for item in args.set:
+            field, _, raw = item.partition("=")
+            if field not in params or field in ("store", "company_id") or field == next(iter(list(params)[1:])):
+                raise service.CapTableError(f"{field!r} is not a field of {args.what}; use one of "
+                                            + ", ".join(p for p in list(params)[2:] if p != "company_id"))
+            kind = params[field].annotation
+            values[field] = int(raw) if "int" in str(kind) else float(raw) if "float" in str(kind) else raw
+        if not values:
+            raise service.CapTableError("nothing to change; give --set FIELD=VALUE")
+        record = function(store, args.record_id, **values)
+        print(f"Saved {args.what[:-1].replace('-', ' ')} {record.id}: " + ", ".join(f"{k}={v}" for k, v in values.items()))
+    finally:
+        store.close()
 
 
 def _draft_command(args) -> None:
