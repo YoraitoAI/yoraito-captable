@@ -106,7 +106,8 @@ def test_mcp_tools_say_whether_they_write():
     writes = {name for name, tool in tools.items() if tool.annotations.read_only_hint is False}
     assert writes == {"captable_create_company", "captable_add_stakeholder", "captable_add_share_class", "captable_issue_grant",
                       "captable_add_safe", "captable_add_note", "captable_track_valuation", "captable_add_plan",
-                      "captable_add_round", "captable_issue_shares", "captable_record_transaction"}
+                      "captable_add_round", "captable_issue_shares", "captable_record_transaction", "captable_create_draft",
+                      "captable_record_acceptance"}
 
 
 def test_a_database_held_by_another_process_gets_a_clear_message(yoraito_home):

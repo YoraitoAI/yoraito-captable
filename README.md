@@ -156,7 +156,7 @@ yoraito-captable-mcp
     - forfeitures only on unvested shares;
     - by period, with an .xlsx of each grant's inputs.
   - Light and dark themes, and nothing loaded from the internet.
-- **MCP server** — 21 tools for AI agents, including `captable_list`, `captable_record_transaction` and `captable_check_grants` (checks proposed grants and shows the impact without issuing them); tools that change the cap table are marked as writes
+- **MCP server** — 30 `captable_` tools for AI agents (listed under "MCP tools" below); tools that change the cap table are marked as writes
 - **CLI** — full command-line interface
 - **AI notes** (optional) — grant-size proposals, extra compliance and anomaly notes, scenario explanations
 - **BYOAI** — OpenAI, Anthropic, Ollama, any OpenAI-compatible endpoint
@@ -167,6 +167,20 @@ yoraito-captable-mcp
 - **Calculated in Decimal where it decides an answer.** SAFE and note conversion prices and shares, note interest, and waterfall payouts are computed in Decimal. Shares are rounded down only at the end, and payouts are whole cents that add up to the amount paid out.
 - **Amounts are checked.** SAFE amounts, caps, note principal and pre-money valuations are read through yoraito-core's money parsing and kept to 4 decimal places. NaN, infinity and amounts of $100 billion or more are refused, and so is NaN or infinity anywhere else.
 - **Storage.** Amounts are stored as DOUBLE, which holds 4 decimal places exactly below $100 billion, and are read back through their shortest text form.
+
+## MCP tools
+
+Run `yoraito-captable-mcp` for a stdio MCP server of its own. Its instructions carry the Yoraito AI boundary, and every call is logged to `~/.yoraito/captable/mcp_tool_calls.jsonl` (yoraito-core's hash-chained tool log).
+
+Installed next to **yoraito-mcp**, the same tools join its shared server through the `yoraito.mcp_packs` entry point (`captable`), with the workflow as the `yoraito-captable` skill.
+
+| Group | Tools | Writes? |
+|---|---|---|
+| Look up | `captable_list`, `captable_ownership`, `captable_stakeholder`, `captable_changes`, `captable_export_ocf` | no |
+| What needs doing | `captable_tasks`, `captable_health`, `captable_compliance`, `captable_check_compliance`, `captable_detect_anomalies` | no |
+| Model | `captable_model_round`, `captable_waterfall`, `captable_scenario`, `captable_explain_scenario`, `captable_asc718`, `captable_suggest_grant`, `captable_check_grants` | no |
+| Record | `captable_create_company`, `captable_add_stakeholder`, `captable_add_share_class`, `captable_add_plan`, `captable_add_round`, `captable_issue_shares`, `captable_issue_grant`, `captable_add_safe`, `captable_add_note`, `captable_track_valuation`, `captable_record_transaction`, `captable_record_acceptance` | yes |
+| Propose grants | `captable_create_draft` (a draft only; a person issues it) | yes |
 
 ## Share class terms
 
