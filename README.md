@@ -108,6 +108,10 @@ yoraito-captable-web  # opens browser at localhost:17844
 yoraito-captable-mcp
 ```
 
+To try it without real data, `examples/` has a made-up company's cap table workbook (and one with two mistakes for the
+import preview to catch), grants as CSV, an offer letter to read into a draft, signed PDFs to attach and an OCF package
+from another tool. `examples/README.md` says what to do with each file and what you should see.
+
 ## Features
 
 - **Stakeholder management** — founders, investors, employees, advisors, board members

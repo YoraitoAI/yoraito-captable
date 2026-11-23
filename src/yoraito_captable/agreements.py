@@ -193,6 +193,15 @@ def propose(store, company_id: str, name: str, data: bytes, use_model: bool = Fa
     holder = fields.get("stakeholder", {}).get("value")
     if holder and service._key(holder) not in people:
         notes.append(f"{holder!r} is not a stakeholder yet; add them before issuing")
+    # Agreements name the plan, not the share class: when the company has exactly one class for this kind of grant
+    # (options, or RSUs), that is the class, and the proposal says where it came from.
+    kind = fields.get("grant_type", {}).get("value")
+    if "share_class" not in fields and kind:
+        wanted = "rsu" if kind == "rsu" else "option"
+        matches = [r for r in store.get_share_classes(company_id) if r["type"] == wanted]
+        if len(matches) == 1:
+            fields["share_class"] = {"value": matches[0]["name"], "by": "company",
+                                     "source": f"the company's only {'RSU' if wanted == 'rsu' else 'options'} class"}
     missing = [f for f in ("stakeholder", "grant_type", "quantity", "grant_date") if f not in fields]
     row = {k: v["value"] for k, v in fields.items()}
     return {"document": name, "fields": fields, "row": row, "missing": missing, "notes": notes, "model_error": model_error,
