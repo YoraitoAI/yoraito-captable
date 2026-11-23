@@ -2,6 +2,8 @@
 
 Like Carta but free. Track equity, vesting, SAFEs, dilution modeling, 409A valuations. Local-first, no per-stakeholder fees.
 
+**New here?** [docs/USER_GUIDE.md](docs/USER_GUIDE.md) walks through setting up a company, issuing equity, statements, fundraising, compliance and reports, in the web app and on the command line.
+
 ## Quick Start
 
 ```bash
