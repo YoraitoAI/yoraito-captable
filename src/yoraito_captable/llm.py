@@ -131,7 +131,7 @@ def _make_ollama_chat(base_url: str, model: str):
             else:
                 wire.append({"role": m["role"], "content": m.get("content") or ""})
         body = {"model": model, "messages": wire, "stream": False, "think": False,
-                "options": {"num_ctx": int(os.environ.get("YORAITO_AI_CONTEXT", "16384")), "temperature": 0.1}}
+                "options": {"num_ctx": int(os.environ.get("YORAITO_AI_CONTEXT", "16384")), "temperature": 0}}
         if tools:
             body["tools"] = [{"type": "function", "function": t} for t in tools]
         message = _post_json(f"{root}/api/chat", body).get("message", {})
@@ -157,7 +157,7 @@ def _make_openai_chat(api_key: str, base_url: str, model: str):
                     for c in m["tool_calls"]]})
             else:
                 wire.append({"role": m["role"], "content": m.get("content") or ""})
-        body = {"model": model, "messages": wire, "temperature": 0.1, "max_tokens": 2000}
+        body = {"model": model, "messages": wire, "temperature": 0, "max_tokens": 2000}
         if tools:
             body["tools"] = [{"type": "function", "function": t} for t in tools]
         headers = {"Authorization": f"Bearer {api_key}"} if api_key else {}

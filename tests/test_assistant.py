@@ -50,7 +50,7 @@ def test_it_answers_from_the_cap_table_and_says_what_it_read(birchway):
     assert result["error"] is None and result["unchecked"] == []
     assert result["steps"] == [{"tool": "cap_table", "label": "Read the cap table on 23 Nov 2026", "href": "#/captable", "ok": True}]
     tool_reply = model.seen[1][-1]
-    assert tool_reply["role"] == "tool" and '"fully_diluted_shares": 10855552' in tool_reply["content"]
+    assert tool_reply["role"] == "tool" and '"fully_diluted_shares": "10,855,552"' in tool_reply["content"]
 
 
 def test_a_number_that_is_not_in_the_data_is_flagged(birchway):
@@ -61,7 +61,7 @@ def test_a_number_that_is_not_in_the_data_is_flagged(birchway):
 
 
 def test_numbers_are_matched_at_the_precision_written():
-    data = [{"pct": 46.06, "shares": 10855552, "price": 1.963723, "raise": 5000000}]
+    data = [{"pct": 46.06, "shares": 10855552, "price": 1.963723, "raise": 5000000, "on": "2026-11-23"}]
     text = "46% of 10,855,552 shares, about 10.9 million; $1.96 a share; a $5M round; 3 grants over 12 months on 2026-11-23."
     assert unchecked_numbers(text, data) == []
     assert unchecked_numbers("47% and $2.10", data) == ["47%", "$2.10"]
@@ -112,7 +112,7 @@ def test_a_bad_tool_call_is_answered_with_the_reason(birchway):
     model = Script(call("holder", name="Nobody Here"), say("There is no such stakeholder."))
     result = ask(store, company, [{"role": "user", "content": "What does Nobody Here hold?"}], "2026-11-23", chat=model)
     assert "no stakeholder called 'Nobody Here'" in model.seen[1][-1]["content"]
-    assert result["steps"][0]["ok"] is False
+    assert result["steps"][0] == {"tool": "holder", "label": "Could not use holder for Nobody Here", "href": "", "ok": False}
 
 
 def test_without_a_model_it_says_how_to_set_one_up(birchway, monkeypatch):
@@ -189,3 +189,20 @@ def test_the_one_shot_ai_features_use_ollama_without_the_openai_package(monkeypa
     sent = capture(monkeypatch, {"message": {"content": "[\"a note\"]"}})
     assert llm.get_llm_call()("system", "user") == "[\"a note\"]"
     assert sent["url"].endswith("/api/chat") and "tools" not in sent["body"]
+
+
+def test_a_name_is_matched_only_when_it_means_one_person(birchway):
+    store, company = birchway
+    ctx = assistant.Context(store, company, "2026-11-23")
+    assert ctx.holder("mira").name == "Mira Patel" and ctx.holder("Patel").name == "Mira Patel"
+    assert ctx.holder("Mira Patell").name == "Mira Patel"                       # a near spelling
+    for unclear in ("Mira Castillo", "Weber Castillo"):                        # two people share a word with it
+        with pytest.raises(service.CapTableError, match="use one of these names exactly"):
+            ctx.holder(unclear)
+
+
+def test_dates_are_checked_against_the_dates_in_the_data():
+    data = [{"next": [{"date": "2027-11-24", "shares": 7500}, {"date": "2027-12-01", "shares": 1250}]}]
+    assert unchecked_numbers("7,500 vest on November 24, 2027 and 1,250 on 1 Dec 2027 (2027-12-01).", data) == []
+    assert unchecked_numbers("7,500 vest on November 26, 2027.", data) == ["November 26, 2027"]
+    assert unchecked_numbers("It vests each November 24.", data) == []      # no year: not a date to check

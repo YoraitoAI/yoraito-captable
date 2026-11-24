@@ -38,7 +38,9 @@ those numbers; never estimate, add up or invent one. If the tools do not give an
 Call a tool for every question, even a follow-up. Keep answers short: one to four sentences or a short list, with
 shares as whole numbers with commas and money in dollars.
 To grant equity, call propose_grants: it checks the grants and shows them to the person, who applies them to a draft
-and issues it. You cannot change the cap table; say the proposal is ready to apply and mention any errors it found.
+and issues it. You cannot change the cap table: say the grants are proposed (never granted or issued), that they are
+ready to apply, and mention any errors or warnings it found.
+Percent fields are already percentages: 0.28 means 0.28%, not 28%.
 Not legal or tax advice."""
 
 
@@ -58,17 +60,21 @@ class Context:
         return self._records
 
     def holder(self, name: str):
-        """The stakeholder a name means: exact, then the only one it starts or is contained in, then a close match."""
+        """The stakeholder a name means: exact, then the only one it starts with or is part of, then the only one
+        sharing a word with it, then a near spelling. Anything less certain is refused with the names, so the model
+        asks again instead of reading the wrong person ("Mira Castillo" is neither Mira Patel nor Rhea Castillo)."""
         people = self.records.stakeholders
         key = " ".join(str(name).lower().split())
-        for test in (lambda p: p.name.lower() == key, lambda p: p.name.lower().startswith(key), lambda p: key in p.name.lower()):
+        words = set(key.split())
+        for test in (lambda p: p.name.lower() == key, lambda p: p.name.lower().startswith(key), lambda p: key in p.name.lower(),
+                     lambda p: bool(words & set(p.name.lower().split())) and len(words) == 1):
             found = [p for p in people if test(p)]
             if len(found) == 1:
                 return found[0]
-        close = difflib.get_close_matches(key, [p.name.lower() for p in people], n=1, cutoff=0.75)
-        if close:
+        close = difflib.get_close_matches(key, [p.name.lower() for p in people], n=2, cutoff=0.9)
+        if len(close) == 1:
             return next(p for p in people if p.name.lower() == close[0])
-        raise service.CapTableError(f"no stakeholder called {name!r}; the stakeholders are: {', '.join(p.name for p in people)}")
+        raise service.CapTableError(f"no stakeholder called {name!r}; use one of these names exactly: {', '.join(p.name for p in people)}")
 
 
 def _day(value: str, ctx: Context) -> date:
@@ -143,8 +149,8 @@ def t_model_round(ctx: Context, args: dict) -> dict:
     out = {k: result[k] for k in ("investment", "pre_money", "post_money", "pool_percent", "price_per_share", "new_money_shares",
                                   "pool_top_up", "post_money_shares")}
     out["conversions"] = [{"investor": c["investor"], "kind": c["kind"], "shares": c["shares"]} for c in result["conversions"]]
-    out["holders"] = [{"name": h["name"], "percent_today": h["percentage_today"], "percent_after": h["percentage_after"]}
-                      for h in result["holders"]]
+    out["holders"] = [{"name": h["name"], "type": h.get("type", ""), "shares_today": h["shares_today"], "shares_after": h["shares_after"],
+                       "percent_today": h["percentage_today"], "percent_after": h["percentage_after"]} for h in result["holders"]]
     exit_value = float(args.get("exit_value") or 0)
     if exit_value:
         flow = waterfall(ctx.records, exit_value, ctx.as_of, result)
@@ -206,7 +212,9 @@ def t_propose_grants(ctx: Context, args: dict) -> dict:
                     "ok": check["ok"], "errors": errors, "warnings": warnings,
                     "fully_diluted_before": impact["fully_diluted_before"], "fully_diluted_after": impact["fully_diluted_after"],
                     "pools": impact["pools"]}
-    return {"proposed": rows, "saved": False, "errors": errors, "warnings": warnings,
+    words = {"4y1c": "4 years, monthly after a 1-year cliff", "4y": "4 years, monthly", "immediate": "vested on the grant date"}
+    shown = [{**r, "vesting": words.get(r["vesting"], r["vesting"])} for r in rows]
+    return {"proposed": shown, "saved": False, "errors": errors, "warnings": warnings,
             "fully_diluted_before": impact["fully_diluted_before"], "fully_diluted_after": impact["fully_diluted_after"],
             "pool_available": [{"plan": p["name"], "before": p["available_before"], "after": p["available_after"]} for p in impact["pools"]],
             "next": "The person clicks Apply to put these grants in a draft, then issues the draft."}
@@ -265,7 +273,27 @@ def _step(name: str, args: dict, result: dict | None, ctx: Context) -> dict:
         "propose_grants": ("Checked the grants (nothing saved)", "#/issue"),
     }
     label, href = labels.get(name, (name, ""))
-    return {"tool": name, "label": label, "href": href, "ok": result is not None}
+    if result is None:
+        # A call that failed (a name that matched no one, a bad value) is shown as such, not as something it read.
+        what = args.get("name") or args.get("exit_value") or args.get("investment") or ""
+        return {"tool": name, "label": f"Could not use {name.replace('_', ' ')}" + (f" for {what}" if what else ""), "href": "", "ok": False}
+    return {"tool": name, "label": label, "href": href, "ok": True}
+
+
+def _readable(value: Any) -> Any:
+    """Large numbers written as people read them (10,855,552 and 2,350,850.00), so a model copies them instead of
+    putting the commas in itself; small models get that wrong ("10,855,62")."""
+    if isinstance(value, bool):
+        return value
+    if isinstance(value, int) and abs(value) >= 1000:
+        return f"{value:,}"
+    if isinstance(value, float) and abs(value) >= 1000:
+        return f"{value:,.2f}"
+    if isinstance(value, dict):
+        return {k: _readable(v) for k, v in value.items()}
+    if isinstance(value, list):
+        return [_readable(v) for v in value]
+    return value
 
 
 # ---- Checking the numbers --------------------------------------------------------------------------------------
@@ -291,13 +319,30 @@ def _numbers_in(value: Any, out: set[float]) -> None:
 
 
 def unchecked_numbers(answer: str, results: list[Any], extra: set[float] | None = None) -> list[str]:
-    """Numbers in the answer that are not in what the tools returned (dates, years and small counts are skipped)."""
+    """Numbers and full dates in the answer that are not in what the tools returned (years on their own and small
+    counts are skipped)."""
     known: set[float] = set(extra or set())
     for r in results:
         _numbers_in(r, known)
-    text = re.sub(r"\b\d{4}-\d{2}-\d{2}\b", " ", answer)
-    text = re.sub(r"\b(?:19|20)\d{2}\b", " ", text)
     missing = []
+    # Full dates are checked too: "November 24, 2027", "24 Nov 2027" or 2027-11-24 must be a date in the data.
+    dates = set(re.findall(r"\d{4}-\d{2}-\d{2}", json.dumps(results, default=str)))
+    month = r"(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)[a-z]*\.?"
+    full = re.compile(rf"\b(?P<m1>{month})\s+(?P<d1>\d{{1,2}})(?:st|nd|rd|th)?,?\s+(?P<y1>\d{{4}})\b"
+                      rf"|\b(?P<d2>\d{{1,2}})(?:st|nd|rd|th)?\s+(?:of\s+)?(?P<m2>{month}),?\s+(?P<y2>\d{{4}})\b|\b(?P<iso>\d{{4}}-\d{{2}}-\d{{2}})\b")
+    names = ["jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"]
+    for match in full.finditer(answer):
+        g = match.groupdict()
+        if g["iso"]:
+            iso = g["iso"]
+        else:
+            name, day, year = (g["m1"], g["d1"], g["y1"]) if g["m1"] else (g["m2"], g["d2"], g["y2"])
+            iso = f"{year}-{names.index(name[:3].lower()) + 1:02d}-{int(day):02d}"
+        if iso not in dates:
+            missing.append(match.group(0).strip())
+    text = full.sub(" ", answer)
+    text = re.sub(rf"\b{month}\s+\d{{1,2}}(?:st|nd|rd|th)?\b|\b\d{{1,2}}(?:st|nd|rd|th)?\s+(?:of\s+)?{month}", " ", text)   # 24 Nov, November 24
+    text = re.sub(r"\b(?:19|20)\d{2}\b", " ", text)
     for match in NUMBER.finditer(text):
         whole, frac, unit = match.groups()
         value = float(whole.replace(",", "") + ("." + frac if frac else ""))
@@ -374,7 +419,7 @@ def ask(store: CapTableStore, company_id: str, messages: list[dict], as_of: str 
             else:
                 try:
                     result = spec_fn[1](ctx, args)
-                    content = json.dumps({k: v for k, v in result.items() if not k.startswith("_")}, default=str)
+                    content = json.dumps(_readable({k: v for k, v in result.items() if not k.startswith("_")}), default=str)
                 except (service.CapTableError, ValueError, TypeError, KeyError) as error:
                     content = json.dumps({"error": str(error)})
             if result is not None:
