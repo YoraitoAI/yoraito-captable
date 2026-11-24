@@ -173,6 +173,11 @@ from another tool. `examples/README.md` says what to do with each file and what 
   - Light and dark themes, and nothing loaded from the internet.
 - **MCP server** — 30 `captable_` tools for AI agents (listed under "MCP tools" below); tools that change the cap table are marked as writes
 - **CLI** — full command-line interface
+- **Yoraito AI in the web app** (optional) — ask about the cap table in your own words, from any page (Ask AI, Ctrl+J), the dashboard's ask bar, "Ask about" on a holder's page or "Ask AI to explain this round" on Scenarios:
+  - it answers through the app's own calculations (the cap table on a date, a holder's grants, tasks, health and compliance checks, a round, an exit), and lists what it read with links to those pages;
+  - every number in an answer is checked against what it read, and any that is not there is shown;
+  - asked for grants, it proposes them checked (errors, warnings, the pool and fully diluted shares before and after) and saves nothing; **Apply** puts them in a new draft, which you issue as any other;
+  - it runs on Ollama on your computer by itself; with a model elsewhere, names are sent as labels.
 - **AI notes** (optional) — grant-size proposals, extra compliance and anomaly notes, scenario explanations
 - **BYOAI** — OpenAI, Anthropic, Ollama, any OpenAI-compatible endpoint
 - **Local data** — the cap table stays on your machine. The optional AI notes send it to the model you configure, with stakeholder names and emails replaced by labels; with Ollama nothing leaves the machine
@@ -211,9 +216,17 @@ export YORAITO_AI_MODEL=llama3.2   # or gpt-4o, claude-sonnet-4-20250514
 export YORAITO_AI_BASE_URL=http://localhost:11434/v1
 ```
 
+With nothing set, a running Ollama is found by itself and its first model is used; set `YORAITO_AI_MODEL` to choose
+one (Yoraito AI was tried with `qwen3.5:4b`, about 10 seconds an answer on a laptop GPU). Ollama is called through its
+own API, so it needs no extra package; `YORAITO_AI_CONTEXT` sets its context window (default 16384 tokens). OpenAI and
+Anthropic need `pip install yoraito-captable[ai]` only for the one-shot AI notes; Yoraito AI calls every provider
+directly. `GET /api/assistant` says which model is in use, never the key.
+
 ## AI boundary
 
 - **Code calculates.** Ownership, conversions, dilution, waterfalls and the compliance and anomaly findings come from code. The model adds notes on top and is told not to compute numbers.
+- **Yoraito AI answers from tools and is checked.** In the web app's assistant the model has no data of its own: it calls the app's calculations, the answer lists each one it used, and every number it writes is compared with what they returned (a number written rounded, such as 46% for 46.06%, counts; a sum it worked out does not, and is shown as not in the data).
+- **AI proposes; nothing changes until a person applies it** (the rule of Yoraito's AI layer). Yoraito AI's grant proposals are checked in a rolled-back transaction and saved only when the person clicks Apply, through the web app's normal draft endpoints; the draft is then issued by the person.
 - **A grant-size suggestion is an AI proposal**, returned marked as one ("AI proposal", with a note to review it), and never recorded by itself.
 - **Agreements are read by rules first.** Uploading an agreement to a draft finds the holder, type, shares, prices, dates and vesting, each with the words they came from. A model is asked only when the person ticks the box. Names of known stakeholders are replaced by labels before the text is sent, but other names in the document are sent as written, and the page says so. A value the model gives is kept only if the text it quotes is in the document word for word, and it is marked "AI proposal". Nothing is issued until the draft is.
 - **No names or emails reach the model.** Stakeholders are sent as "Stakeholder 1 (employee)" and the names are put back locally. A cap table too large for one request is refused, not cut short.

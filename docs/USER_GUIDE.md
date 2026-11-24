@@ -4,7 +4,7 @@ This guide follows the jobs people come to a cap table to do, in the order a com
 the job is in the web app and how to do it from the command line. The README lists every feature and command.
 
 Start the web app with `yoraito-captable-web`; it opens on http://localhost:17844. Everything is kept in a data folder
-on your computer (`~/.yoraito/captable`). Nothing is sent anywhere unless you ask an AI model for notes. The **As of**
+on your computer (`~/.yoraito/captable`). Nothing is sent anywhere unless you use an AI model that runs elsewhere (section 11). The **As of**
 date at the top of every page sets the date for every number on it.
 
 ## 1. Set up a company
@@ -166,7 +166,26 @@ yoraito-captable round-model <company_id> --investment 2000000 --pre-money 80000
   - ASC 718 stock compensation expense by period, with each grant's fair value inputs for your auditors;
   - the whole cap table as OCF, for another tool.
 
-## 11. AI clients (MCP)
+## 11. Yoraito AI: ask in your own words
+
+**Ask AI** (Ctrl+J), on every page, opens Yoraito AI beside the page. You can also type in the ask bar on the
+dashboard, use **Ask about** on a holder's page, or **Ask AI to explain this round** after modelling a round.
+
+- Ask what you would ask a person who knows the cap table: who owns the most, what has Mira vested and what would it
+  cost her to exercise, what needs doing, what the founders keep after a $5M round at $25M, who gets what in a $120M
+  exit.
+- Under each answer, **Looked at** lists what it read, with links to the same pages. A green line says every number in
+  the answer is in that data; an amber line lists any number that is not (for example a total it added up itself), so
+  you know what to check.
+- Ask for grants ("Grant Ana Ruiz 30,000 ISOs") and it proposes them, checked like a draft: errors such as a stale
+  409A, warnings, and the pool and fully diluted shares before and after. Nothing is saved. **Apply** puts them in a
+  new draft; you check and issue it as any other.
+- It needs a model. Ollama on your computer is found by itself, and then nothing leaves it. With a model elsewhere,
+  stakeholder names are sent as labels and put back on your screen. The top of the panel says which model is in use.
+
+The **AI notes** on Health checks and **Also ask the configured model** when reading an agreement use the same model.
+
+## 12. AI clients (MCP)
 
 `yoraito-captable-mcp` gives an AI client 30 `captable_` tools:
 - to look up the cap table;

@@ -663,6 +663,28 @@ def company_asc718_xlsx(company_id: str, start: str, end: str, period: str = "qu
                     headers={"Content-Disposition": f'attachment; filename="{safe}-asc718-{start}-to-{end}.xlsx"'})
 
 
+@app.get("/api/assistant")
+def assistant_status():
+    """The model the assistant and the other AI features would use (provider, model, on this computer or not)."""
+    from yoraito_captable.llm import describe_model
+    return _json(describe_model())
+
+
+@app.post("/api/companies/{company_id}/assistant")
+def company_assistant(company_id: str, body: dict):
+    """Answer the last question of the conversation from the cap table, with the steps taken and any numbers not found
+    in the data. Grants it is asked for come back as a checked proposal; nothing is saved until the person applies it."""
+    from yoraito_captable import service
+    from yoraito_captable.assistant import ask
+    store = CapTableStore(source="assistant")
+    try:
+        return _json(ask(store, company_id, body.get("messages") or [], _as_of(body.get("as_of_date") or "").isoformat()))
+    except service.CapTableError as error:
+        raise HTTPException(status_code=400, detail=str(error)) from None
+    finally:
+        store.close()
+
+
 @app.get("/api/health")
 def health():
     return {"status": "ok", "port": int(os.environ.get("YORAITO_PORT", DEFAULT_PORT))}

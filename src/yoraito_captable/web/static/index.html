@@ -180,6 +180,48 @@ details.add[open] > summary { margin-bottom: 14px; }
 .impact div span:first-child { color: var(--muted); }
 textarea { width: 100%; min-height: 110px; padding: 8px; border: 1px solid var(--line-strong); border-radius: var(--radius); background: var(--surface); font: 13px/1.4 var(--mono); }
 
+/* Assistant: a drawer on the right; the page narrows beside it instead of being covered. */
+body.asking .shell { margin-right: 420px; }
+.ask { position: fixed; top: 0; right: 0; bottom: 0; width: 420px; max-width: 100vw; background: var(--surface); border-left: 1px solid var(--line); display: flex; flex-direction: column; z-index: 5; }
+.ask > header { padding: 14px 16px 12px; border-bottom: 1px solid var(--line); display: grid; gap: 4px; }
+.ask > header .row { justify-content: space-between; }
+.ask > header h2 { margin: 0; font-size: 15px; font-weight: 620; }
+.ask .model { font-size: 12px; color: var(--muted); }
+.ask .model b { font-weight: 600; color: var(--text); font-family: var(--mono); font-size: 12px; }
+.ask .log { flex: 1; overflow-y: auto; padding: 14px 16px; display: flex; flex-direction: column; gap: 14px; }
+.msg { max-width: 100%; }
+.msg.user { align-self: flex-end; max-width: 85%; background: var(--accent-soft); color: var(--text); padding: 8px 12px; border-radius: var(--radius); white-space: pre-wrap; }
+.msg.ai .who { font-size: 12px; color: var(--muted); margin-bottom: 4px; display: flex; gap: 6px; align-items: center; }
+.msg.ai .text { line-height: 1.5; }
+.msg.ai .text p { margin: 0 0 6px; }
+.msg.ai .text ul { margin: 4px 0 6px; padding-left: 18px; }
+.msg.ai .steps { margin-top: 8px; display: flex; flex-wrap: wrap; gap: 6px; align-items: center; font-size: 12px; color: var(--muted); }
+.msg.ai .steps a { border: 1px solid var(--line-strong); border-radius: var(--radius); padding: 1px 7px; color: var(--text); background: var(--surface); }
+.msg.ai .steps a:hover { background: var(--sunken); text-decoration: none; }
+.msg.ai .check { margin-top: 8px; font-size: 12px; padding: 6px 9px; border-radius: var(--radius); }
+.msg.ai .check.ok { background: var(--accent-soft); color: var(--ok); }
+.msg.ai .check.attention { background: var(--attention-soft); color: var(--attention); }
+.msg.ai .proposal { margin-top: 8px; border: 1px solid var(--line-strong); border-radius: var(--radius); }
+.msg.ai .proposal header { padding: 7px 10px; border-bottom: 1px solid var(--line); font-size: 12px; font-weight: 600; display: flex; justify-content: space-between; gap: 8px; }
+.msg.ai .proposal table td, .msg.ai .proposal table th { padding: 5px 10px; font-size: 13px; }
+.msg.ai .proposal .foot { padding: 8px 10px; border-top: 1px solid var(--line); display: grid; gap: 6px; font-size: 12px; }
+.msg.ai .proposal .foot .e { color: var(--required); }
+.msg.ai .proposal .foot .w { color: var(--attention); }
+.msg.ai.error .text { color: var(--required); }
+.msg.ai.thinking .text { color: var(--muted); }
+.sugg { display: flex; flex-wrap: wrap; gap: 6px; }
+.sugg button { border: 1px solid var(--line-strong); background: var(--surface); border-radius: var(--radius); padding: 5px 9px; cursor: pointer; text-align: left; font-size: 13px; }
+.sugg button:hover { background: var(--sunken); }
+.ask form { border-top: 1px solid var(--line); padding: 12px 16px 14px; display: grid; gap: 8px; }
+.ask textarea { min-height: 64px; font: inherit; resize: vertical; }
+.ask form .row { justify-content: space-between; }
+.ask form small { color: var(--faint); font-size: 12px; }
+.askbar { display: grid; grid-template-columns: 1fr auto; gap: 10px; align-items: center; padding: 12px 16px; }
+.askbar input { padding: 9px 10px; border: 1px solid var(--line-strong); border-radius: var(--radius); background: var(--surface); min-width: 0; }
+.askbar input:focus { border-color: var(--accent); outline: none; box-shadow: 0 0 0 3px var(--accent-soft); }
+.askpanel { margin-bottom: 20px; }
+.askpanel .sugg { padding: 0 16px 12px; }
+
 @media (max-width: 860px) {
   .shell { grid-template-columns: 1fr; }
   .side { position: static; height: auto; flex-direction: row; flex-wrap: wrap; align-items: center; border-right: 0; border-bottom: 1px solid var(--line); }
@@ -188,6 +230,7 @@ textarea { width: 100%; min-height: 110px; padding: 8px; border: 1px solid var(-
   .nav hr { display: none; }
   .main { padding: 0 16px 40px; }
   .grid2 { grid-template-columns: 1fr; }
+  body.asking .shell { margin-right: 0; }
 }
 @media (prefers-reduced-motion: reduce) { .skel { animation: none; } .toast { transition: none; } .btn:active { transform: none; } }
 </style>
@@ -197,6 +240,7 @@ textarea { width: 100%; min-height: 110px; padding: 8px; border: 1px solid var(-
   <aside class="side" aria-label="Navigation">
     <div class="brand">yoraito-captable<small>Cap table on this computer</small></div>
     <button class="btn small" id="goto" type="button" style="justify-content:space-between">Go to... <span class="muted">Ctrl K</span></button>
+    <button class="btn small" id="askbtn" type="button" style="justify-content:space-between" aria-controls="ask">Ask AI <span class="muted">Ctrl J</span></button>
     <select id="company" aria-label="Company"></select>
     <nav class="nav" id="nav">
       <a href="#/dashboard" data-page="dashboard">Dashboard</a>
@@ -217,6 +261,13 @@ textarea { width: 100%; min-height: 110px; padding: 8px; border: 1px solid var(-
   </aside>
   <main class="main" id="main" tabindex="-1"></main>
 </div>
+<aside class="ask" id="ask" aria-label="Yoraito AI" hidden>
+  <header><div class="row"><h2>Yoraito AI</h2><span class="row" style="gap:6px"><button class="btn small" type="button" id="asknew">New chat</button><button class="btn small" type="button" id="askclose">Close</button></span></div>
+    <div class="model">AI proposes; nothing changes until you click Apply.</div><div class="model" id="askmodel">Checking for a model...</div></header>
+  <div class="log" id="asklog" aria-live="polite"></div>
+  <form id="askform"><textarea id="askq" placeholder="Ask about the cap table" aria-label="Question"></textarea>
+    <div class="row"><small>Answers use the app's own numbers. Not legal or tax advice.</small><button class="btn primary" type="submit" id="asksend">Ask</button></div></form>
+</aside>
 <div class="toast" id="toast" role="status" aria-live="polite"></div>
 
 <script>
@@ -373,7 +424,8 @@ pages.dashboard = async main => {
   const tasks = shownTasks.length ? shownTasks.map(t => `<div class="task ${t.level}"><span class="bar"></span><span class="t">${t.count !== null ? `<b>${n(t.count)}</b>` : ""}${esc(t.title)}</span><a class="btn small" href="${t.href}">${esc(t.action)}</a></div>`).join("")
     : setup ? `<div class="empty"><strong>Nothing else yet</strong>Tasks such as approvals, a 409A that is due and health fixes show here once the setup above is done.</div>`
     : `<div class="empty"><strong>Nothing needs doing</strong>No missing approvals, the 409A is current and the health checks have no required fixes.</div>`;
-  main.innerHTML = setupCard + `<div class="grid2">
+  const askCard = `<section class="panel askpanel" aria-label="Ask Yoraito AI"><form class="askbar" id="dashask"><input id="dashq" placeholder="Ask about ${esc(d.company.name)}'s equity in your own words" aria-label="Question for Yoraito AI" autocomplete="off"><button class="btn primary" type="submit">Ask</button></form><div class="sugg">${SUGGESTIONS.slice(0, 3).map(x => `<button type="button" data-ask="${esc(x)}">${esc(x)}</button>`).join("")}</div></section>`;
+  main.innerHTML = setupCard + askCard + `<div class="grid2">
     <section class="panel"><header><h2>Your tasks</h2><span class="muted">As of ${dateText(d.as_of_date)}</span></header>${tasks}</section>
     <section class="panel snap" aria-label="Snapshot">
       <a href="#/valuations"><span>Latest FMV per share ${fmvBadge}</span><strong>${v.fmv_per_share !== null ? price(v.fmv_per_share) : "Not recorded"}</strong>${v.date ? `<em>${dateText(v.date)}, ${v.age_months} months</em>` : ""}</a>
@@ -382,6 +434,7 @@ pages.dashboard = async main => {
       <a href="#/stakeholders"><span>Stakeholders</span><strong>${n(s.stakeholders)}</strong></a>
       <a href="#/captable"><span>Raised (stock, SAFEs and notes)</span><strong>${s.raised ? money(s.raised) : "$0"}</strong></a>
     </section></div>`;
+  $("#dashask", main).onsubmit = e => { e.preventDefault(); const v = $("#dashq", main).value.trim(); if (v) openAsk(v); };
 };
 
 pages.captable = async main => {
@@ -461,7 +514,7 @@ pages.stakeholder = async (main, id) => {
   const grants = d.grants.map(g => `<tr><td>${esc(g.type.toUpperCase())}<div class="mono">${esc(g.id)}</div><div class="row" style="flex-wrap:nowrap;gap:6px;margin-top:6px"><button class="btn small" data-approve="${esc(g.id)}">Approval</button>${g.exercisable ? `<button class="btn small" data-act="exercise" data-id="${esc(g.id)}" data-max="${g.exercisable}">Exercise</button>` : ""}${g.status === "active" && g.vested + g.unvested > g.exercised ? `<button class="btn small" data-act="cancel" data-id="${esc(g.id)}">Cancel</button>` : ""}</div></td><td>${dateText(g.grant_date)}</td><td class="n">${n(g.quantity)}</td><td class="n">${n(g.vested)}</td><td class="n">${n(g.unvested)}</td><td class="n">${n(g.exercised)}</td><td class="n">${g.exercise_price ? price(g.exercise_price) : ""}</td><td class="n">${g.exercisable ? money(g.cost_to_exercise) : ""}</td><td class="n">${g.value_at_fmv ? money(g.value_at_fmv) : ""}</td><td>${g.board_approval_date ? dateText(g.board_approval_date) : '<span class="badge attention">Missing</span>'}${g.board_consent_document ? ` <a href="/api/companies/${cid()}/documents/${encodeURIComponent(g.board_consent_document)}">consent</a>` : ""}</td><td>${g.accepted_date ? dateText(g.accepted_date) : '<span class="badge neutral">Not yet</span>'}${g.agreement_document ? ` <a href="/api/companies/${cid()}/documents/${encodeURIComponent(g.agreement_document)}">signed</a>` : ""}</td></tr>`);
   const stock = d.stock.map(s => `<tr><td>${esc(s.share_class)}<div class="mono">${esc(s.id)}</div></td><td>${esc(s.certificate)}</td><td>${dateText(s.issue_date)}</td><td class="n">${n(s.quantity)}</td><td class="n">${n(s.held)}</td><td class="n">${price(s.price_per_share)}</td></tr>`);
   const txns = d.transactions.map(t => `<tr><td>${dateText(t.date)}</td><td>${esc(t.kind)}</td><td class="mono">${esc(t.security_id)}</td><td class="n">${n(t.quantity)}</td><td class="n">${t.price_per_share ? price(t.price_per_share) : ""}</td></tr>`);
-  main.innerHTML = `<div class="row spread"><p class="lead" style="margin:0">${esc(cap(d.stakeholder.type))}${d.stakeholder.email ? ", " + esc(d.stakeholder.email) : ""}. <a href="#/stakeholders">All stakeholders</a></p><div class="row"><button class="btn" type="button" data-edit="stakeholders:${esc(id)}">Edit</button><button class="btn" type="button" data-del="stakeholders:${esc(id)}">Delete</button><a class="btn" target="_blank" rel="noopener" href="/api/companies/${cid()}/stakeholders/${encodeURIComponent(id)}/statement.html?${q()}">Equity statement</a></div></div>
+  main.innerHTML = `<div class="row spread"><p class="lead" style="margin:0">${esc(cap(d.stakeholder.type))}${d.stakeholder.email ? ", " + esc(d.stakeholder.email) : ""}. <a href="#/stakeholders">All stakeholders</a></p><div class="row"><button class="btn" type="button" data-edit="stakeholders:${esc(id)}">Edit</button><button class="btn" type="button" data-del="stakeholders:${esc(id)}">Delete</button><a class="btn" target="_blank" rel="noopener" href="/api/companies/${cid()}/stakeholders/${encodeURIComponent(id)}/statement.html?${q()}">Equity statement</a><button class="btn" type="button" data-ask="${esc(`Summarise ${d.stakeholder.name}'s equity: what they hold, what has vested, what vests next and the cost to exercise.`)}">Ask about ${esc(d.stakeholder.name.split(" ")[0])}</button></div></div>
     <div class="totals"><div><span>Fully diluted</span><strong>${n(r.shares || 0)}</strong></div><div><span>Of the company</span><strong>${pct(r.percentage || 0)}</strong></div><div><span>Outstanding</span><strong>${n(r.issued || 0)}</strong></div><div><span>Vested</span><strong>${n(r.vested || 0)}</strong></div>${d.fmv_per_share ? `<div><span>409A FMV</span><strong>${price(d.fmv_per_share)}</strong></div>` : ""}</div>
     <div class="stack">
     <section class="panel"><header><h2>Grants</h2></header>${table([{ label: "Grant" }, { label: "Granted" }, { label: "Quantity", n: 1 }, { label: "Vested", n: 1 }, { label: "Unvested", n: 1 }, { label: "Exercised", n: 1 }, { label: "Exercise price", n: 1 }, { label: "Cost to exercise", n: 1, title: "Vested, unexercised options x exercise price" }, { label: "Spread at FMV", n: 1, title: "(FMV - exercise price) x exercisable options" }, { label: "Board approval" }, { label: "Accepted" }], grants, "No grants.")}
@@ -785,7 +838,8 @@ pages.scenarios = async (main, tab = "round") => {
   const showRound = r => {
     const rows = r.holders.map(h => `<tr${h.type === "investor" || h.type === "pool" ? ' class="sub"' : ""}><td>${esc(h.name)}</td><td class="n">${n(h.shares_today)}</td><td class="n">${pct(h.percentage_today)}</td><td class="n">${n(h.shares_after)}</td><td class="n">${pct(h.percentage_after)}</td><td class="n">${h.shares_today ? (h.percentage_after - h.percentage_today).toFixed(2) + " pts" : ""}</td></tr>`);
     const conv = r.conversions.map(c => `<tr><td>${esc(c.kind.toUpperCase())} ${esc(c.investor)}</td><td class="n">${money(c.amount)}</td><td class="n">${c.conversion_price ? price(c.conversion_price) : ""}</td><td class="n">${n(c.shares)}</td></tr>`);
-    $("#scout").innerHTML = `<div class="totals"><div><span>Price per share</span><strong>${price(r.price_per_share)}</strong></div><div><span>Post-money</span><strong>${money(r.post_money)}</strong></div><div><span>New money shares</span><strong>${n(r.new_money_shares)}</strong></div><div><span>Pool top-up</span><strong>${n(r.pool_top_up)}</strong></div><div><span>Post-money shares</span><strong>${n(r.post_money_shares)}</strong></div></div>
+    const explain = `Explain what raising ${money(r.investment)} at a ${money(r.pre_money)} pre-money with a ${r.pool_percent || 0}% pool does to the founders, the investors and the SAFE and note holders.`;
+    $("#scout").innerHTML = `<div class="row" style="margin-bottom:12px"><button class="btn" type="button" data-ask="${esc(explain)}">Ask AI to explain this round</button></div><div class="totals"><div><span>Price per share</span><strong>${price(r.price_per_share)}</strong></div><div><span>Post-money</span><strong>${money(r.post_money)}</strong></div><div><span>New money shares</span><strong>${n(r.new_money_shares)}</strong></div><div><span>Pool top-up</span><strong>${n(r.pool_top_up)}</strong></div><div><span>Post-money shares</span><strong>${n(r.post_money_shares)}</strong></div></div>
       <div class="stack"><section class="panel"><header><h2>Today and after the round</h2><span class="muted">Fully diluted</span></header>${table([{ label: "Holder" }, { label: "Today", n: 1 }, { label: "%", n: 1 }, { label: "After", n: 1 }, { label: "%", n: 1 }, { label: "Change", n: 1 }], rows, "")}</section>
       ${conv.length ? `<section class="panel"><header><h2>SAFEs and notes converting</h2></header>${table([{ label: "Security" }, { label: "Amount", n: 1 }, { label: "Price", n: 1 }, { label: "Shares", n: 1 }], conv, "")}</section>` : ""}</div>`;
   };
@@ -868,7 +922,7 @@ pages.activity = async main => {
       || (data.principal ? money(data.principal) : "") || (data.fmv_per_share ? "FMV " + price(data.fmv_per_share) : "");
     return `<tr><td>${esc(String(c.changed_at).replace("T", " ").slice(0, 19))}</td><td>${esc(c.source)}</td><td>${esc(c.action)} ${esc(c.entity.replace("_", " "))}</td><td>${esc(what)}</td><td class="mono">${esc(c.entity_id)}</td></tr>`;
   });
-  main.innerHTML = `<p class="lead">Every write, latest first, with where it came from: the web app, the CLI or an AI client over MCP.</p><section class="panel">${table(["When", "From", "Change", "What", "ID"], rows, "No changes recorded yet.")}</section>`;
+  main.innerHTML = `<p class="lead">Every write, latest first, with where it came from: the web app, the CLI or an AI client over MCP. Yoraito AI changes nothing itself: grants it proposes are saved when you apply them, from the web app.</p><section class="panel">${table(["When", "From", "Change", "What", "ID"], rows, "No changes recorded yet.")}</section>`;
 };
 
 pages.settings = async (main, arg) => {
@@ -989,6 +1043,107 @@ async function render() {
   refreshHealthCount();
 }
 
+/* Assistant: questions about the cap table, answered by the configured model from the app's own calculations.
+   Each answer lists what it looked at (links to the same pages) and any number that is not in that data. */
+const chat = { log: {}, busy: false, model: null };
+const SUGGESTIONS = ["Who owns the most of the company?", "What needs doing?", "How much has each employee vested?",
+  "If we raise $5M at a $25M pre-money with a 12% pool, what do the founders keep?", "Grant Ana Ruiz 30,000 ISOs"];
+function chatLog() { return chat.log[state.company] || (chat.log[state.company] = []); }
+function markdown(text) {
+  const lines = esc(text).replace(/\*\*(.+?)\*\*/g, "<strong>$1</strong>").split(/\n/);
+  let html = "", list = false;
+  for (const raw of lines) {
+    const line = raw.trim();
+    const item = line.match(/^(?:[-*•]|\d+[.)])\s+(.*)$/);
+    if (item) { if (!list) { html += "<ul>"; list = true; } html += `<li>${item[1]}</li>`; continue; }
+    if (list) { html += "</ul>"; list = false; }
+    if (line) html += `<p>${line}</p>`;
+  }
+  return html + (list ? "</ul>" : "");
+}
+function drawChat() {
+  const log = $("#asklog");
+  const items = chatLog();
+  if (!items.length) {
+    log.innerHTML = `<p class="muted" style="margin:0">Ask about ${esc((state.companies.find(c => c.id === state.company) || {}).name || "this company")}'s equity in your own words. Yoraito AI reads the cap table through the same calculations as the pages, lists what it looked at, and checks every number in its answer against that data. Ask it for grants and it proposes them for you to apply.</p><div class="sugg">${SUGGESTIONS.map(s => `<button type="button" data-ask="${esc(s)}">${esc(s)}</button>`).join("")}</div>`;
+    return;
+  }
+  log.innerHTML = items.map((m, i) => {
+    if (m.role === "user") return `<div class="msg user">${esc(m.content)}</div>`;
+    if (m.thinking) return `<div class="msg ai thinking"><div class="who">Yoraito AI</div><div class="text">Reading the cap table...</div></div>`;
+    if (m.error) return `<div class="msg ai error"><div class="who">Yoraito AI</div><div class="text">${esc(m.error)}</div></div>`;
+    const steps = m.steps && m.steps.length ? `<div class="steps">Looked at ${m.steps.map(s => `<a href="${esc(s.href)}">${esc(s.label)}</a>`).join("")}</div>` : "";
+    const check = !m.steps || !m.steps.length ? `<div class="check attention">Answered without reading the cap table; treat it as general information.</div>`
+      : m.unchecked && m.unchecked.length ? `<div class="check attention">Not in the data it read: ${esc(m.unchecked.join(", "))}. Check before relying on ${m.unchecked.length > 1 ? "them" : "it"}.</div>`
+      : `<div class="check ok">Every number above is in the data it read.</div>`;
+    return `<div class="msg ai"><div class="who">Yoraito AI <span class="badge neutral">AI answer</span></div><div class="text">${markdown(m.content)}</div>${steps}${check}${proposalCard(m, i)}</div>`;
+  }).join("");
+  log.scrollTop = log.scrollHeight;
+}
+/* A proposal: the grants as checked (nothing saved). Apply puts them in a new draft through the normal draft
+   endpoints, as if typed in; the person then checks and issues the draft as any other. */
+function proposalCard(m, i) {
+  const p = m.proposal;
+  if (!p) return "";
+  const rows = p.rows.map(r => `<tr><td>${esc(r.stakeholder)}</td><td>${esc(String(r.grant_type).toUpperCase())}</td><td class="n">${n(r.quantity)}</td><td class="n">${r.exercise_price ? price(r.exercise_price) : ""}</td><td>${dateText(r.grant_date)}</td></tr>`).join("");
+  const pools = (p.pools || []).map(x => `${esc(x.name)} available ${n(x.available_before)} &rarr; ${n(x.available_after)}`).join("; ");
+  const action = m.applied ? `<span class="row" style="gap:8px"><span class="badge ok">Applied</span><a class="btn small" href="#/issue/${encodeURIComponent(m.applied)}">Open the draft</a></span>`
+    : `<span class="row" style="gap:8px"><button class="btn small primary" type="button" data-apply="${i}">Apply: put in a new draft</button><span class="muted">Nothing is saved until you apply it</span></span>`;
+  return `<div class="proposal"><header><span>Proposed grants</span><span class="badge ${p.ok ? "ok" : "required"}">${p.ok ? "Check passed" : p.errors.length + " error" + (p.errors.length === 1 ? "" : "s")}</span></header>
+    <div class="tablewrap"><table><thead><tr><th>Holder</th><th>Type</th><th class="n">Shares</th><th class="n">Price</th><th>Granted</th></tr></thead><tbody>${rows}</tbody></table></div>
+    <div class="foot">${p.errors.map(e => `<span class="e">${esc(e)}</span>`).join("")}${p.warnings.map(w => `<span class="w">${esc(w)}</span>`).join("")}<span class="muted">Fully diluted ${n(p.fully_diluted_before)} &rarr; ${n(p.fully_diluted_after)}${pools ? "; " + pools : ""}</span>${action}</div></div>`;
+}
+async function applyProposal(i) {
+  const m = chatLog()[i];
+  if (!m || !m.proposal || m.applied) return;
+  try {
+    const d = await post(`/api/companies/${cid()}/drafts`, { name: m.proposal.name, plan_id: m.proposal.plan_id });
+    await post(`/api/companies/${cid()}/drafts/${encodeURIComponent(d.id)}/rows`, { rows: m.proposal.rows });
+    m.applied = d.id; drawChat(); toast("Put in a new draft"); location.hash = `#/issue/${d.id}`;
+  } catch (e) { toast(e.message); drawChat(); }
+}
+
+async function showModel() {
+  try { chat.model = await api("/api/assistant"); } catch (e) { chat.model = { configured: false }; }
+  const m = chat.model;
+  $("#askmodel").innerHTML = !m.configured ? "No model configured. Run Ollama on this computer, or set YORAITO_AI_PROVIDER and its key."
+    : m.local ? `Model <b>${esc(m.model)}</b>, running on this computer. Nothing leaves it.`
+    : `Model <b>${esc(m.model)}</b> (${esc(m.provider)}). Stakeholder names are sent as labels and put back here.`;
+}
+function openAsk(question) {
+  if (!state.company) return;
+  $("#ask").hidden = false; document.body.classList.add("asking");
+  if (!chat.model) showModel();
+  drawChat();
+  if (question) { $("#askq").value = question; askNow(); } else $("#askq").focus();
+}
+function closeAsk() { $("#ask").hidden = true; document.body.classList.remove("asking"); }
+async function askNow() {
+  const question = $("#askq").value.trim();
+  if (!question || chat.busy) return;
+  const log = chatLog();
+  log.push({ role: "user", content: question });
+  const pending = { role: "assistant", thinking: true }; log.push(pending);
+  $("#askq").value = ""; chat.busy = true; $("#asksend").disabled = true; drawChat();
+  const company = state.company;
+  try {
+    const messages = log.filter(m => !m.thinking && !m.error && m.content).map(m => ({ role: m.role, content: m.content }));
+    const r = await post(`/api/companies/${encodeURIComponent(company)}/assistant`, { messages, as_of_date: state.asOf });
+    Object.assign(pending, { thinking: false, content: r.answer, error: r.error, steps: r.steps, unchecked: r.unchecked, proposal: r.proposal });
+  } catch (e) { Object.assign(pending, { thinking: false, error: e.message }); }
+  finally { chat.busy = false; $("#asksend").disabled = false; if (state.company === company) drawChat(); }
+}
+$("#askbtn").onclick = () => $("#ask").hidden ? openAsk() : closeAsk();
+$("#askclose").onclick = closeAsk;
+$("#asknew").onclick = () => { chat.log[state.company] = []; drawChat(); $("#askq").focus(); };
+$("#askform").onsubmit = e => { e.preventDefault(); askNow(); };
+$("#askq").onkeydown = e => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); askNow(); } if (e.key === "Escape") closeAsk(); };
+document.addEventListener("click", e => {
+  const b = e.target.closest("[data-ask]"); if (b) { e.preventDefault(); openAsk(b.dataset.ask); return; }
+  const a = e.target.closest("[data-apply]"); if (a) { a.disabled = true; applyProposal(+a.dataset.apply); }
+});
+document.addEventListener("keydown", e => { if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "j") { e.preventDefault(); $("#ask").hidden ? openAsk() : closeAsk(); } });
+
 /* Go to: pages and people by name, from anywhere (Ctrl+K or the button). */
 function goTo() {
   if (!state.company || document.querySelector("#gotoq")) return;
@@ -1022,6 +1177,7 @@ $("#company").onchange = e => {
   if (e.target.value === "__new") { location.hash = "#/new"; render(); return; }
   state.company = e.target.value;
   try { localStorage.setItem("captable.company", state.company); } catch (err) {}
+  if (!$("#ask").hidden) drawChat();
   render();
 };
 window.addEventListener("hashchange", render);

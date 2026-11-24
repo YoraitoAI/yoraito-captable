@@ -40,7 +40,12 @@ def list_local_models(base_url: str) -> list[str]:
         return []
 
 
-def get_llm_call() -> Callable[[str, str], str] | None:
+def _is_ollama(base_url: str) -> bool:
+    return not base_url or ":11434" in base_url or "ollama" in base_url.lower()
+
+
+def _resolve() -> dict | None:
+    """The configured provider, key, base URL and model, or None when no model is reachable."""
     provider = os.environ.get("YORAITO_AI_PROVIDER", "auto").lower()
     api_key = os.environ.get("YORAITO_AI_API_KEY", "")
     base_url = os.environ.get("YORAITO_AI_BASE_URL", "")
@@ -63,17 +68,153 @@ def get_llm_call() -> Callable[[str, str], str] | None:
                 return None
 
     if provider == "anthropic":
-        return _make_anthropic_call(api_key, model or "claude-sonnet-4-20250514")
-    elif provider == "ollama":
+        return {"provider": "anthropic", "api_key": api_key, "base_url": "https://api.anthropic.com",
+                "model": model or "claude-sonnet-4-20250514", "local": False}
+    if provider == "ollama":
         base_url = base_url or f"{OLLAMA_URL}/v1"
         model = model or (list_local_models(base_url) or ["llama3.2"])[0]
-        return _make_openai_call(api_key or "ollama", base_url, model)
-    elif provider == "openai":
+        return {"provider": "ollama", "api_key": api_key or "ollama", "base_url": base_url, "model": model, "local": True}
+    if provider == "openai":
         base_url = base_url or "https://api.openai.com/v1"
         model = model or ("gpt-4o-mini" if not _is_local(base_url) else (list_local_models(base_url) or ["gpt-4o-mini"])[0])
-        return _make_openai_call(api_key, base_url, model)
-    else:
+        return {"provider": "openai", "api_key": api_key, "base_url": base_url, "model": model, "local": _is_local(base_url)}
+    return None
+
+
+def describe_model() -> dict:
+    """What the AI features would use: provider, model and whether it runs on this computer. Never the key."""
+    config = _resolve()
+    if config is None:
+        return {"configured": False}
+    return {"configured": True, "provider": config["provider"], "model": config["model"], "local": config["local"]}
+
+
+def get_llm_call() -> Callable[[str, str], str] | None:
+    config = _resolve()
+    if config is None:
         return None
+    if config["provider"] == "anthropic":
+        return _make_anthropic_call(config["api_key"], config["model"])
+    if config["provider"] == "ollama" and _is_ollama(config["base_url"]):
+        # Ollama's own API: no extra package, a context large enough for a cap table, and no thinking pass.
+        chat = _make_ollama_chat(config["base_url"], config["model"])
+        return lambda system_prompt, user_prompt: chat(
+            [{"role": "system", "content": system_prompt}, {"role": "user", "content": user_prompt}], [])["content"]
+    return _make_openai_call(config["api_key"], config["base_url"], config["model"])
+
+
+# ---- Chat with tools, for the assistant -------------------------------------------------------------------------
+# A chat call takes the conversation and the tools, and returns {"content": str, "tool_calls": [{"id", "name",
+# "arguments": dict}]}. Messages use one shape for every provider: {"role": "system" | "user" | "assistant" | "tool",
+# "content": str, "tool_calls": [...] (assistant), "tool_call_id" and "name" (tool)}. Tools are
+# {"name", "description", "parameters": JSON schema}.
+
+def _post_json(url: str, body: dict, headers: dict | None = None) -> dict:
+    request = urllib.request.Request(url, data=json.dumps(body).encode("utf-8"), method="POST",
+                                     headers={"Content-Type": "application/json", **(headers or {})})
+    with urllib.request.urlopen(request, timeout=_timeout()) as response:
+        return json.loads(response.read())
+
+
+def _make_ollama_chat(base_url: str, model: str):
+    root = base_url.rstrip("/")
+    root = root[:-3] if root.endswith("/v1") else root
+
+    def chat(messages: list[dict], tools: list[dict]) -> dict:
+        wire = []
+        for m in messages:
+            if m["role"] == "tool":
+                wire.append({"role": "tool", "content": m["content"], "tool_name": m.get("name", "")})
+            elif m.get("tool_calls"):
+                wire.append({"role": "assistant", "content": m.get("content") or "", "tool_calls": [
+                    {"function": {"name": c["name"], "arguments": c["arguments"]}} for c in m["tool_calls"]]})
+            else:
+                wire.append({"role": m["role"], "content": m.get("content") or ""})
+        body = {"model": model, "messages": wire, "stream": False, "think": False,
+                "options": {"num_ctx": int(os.environ.get("YORAITO_AI_CONTEXT", "16384")), "temperature": 0.1}}
+        if tools:
+            body["tools"] = [{"type": "function", "function": t} for t in tools]
+        message = _post_json(f"{root}/api/chat", body).get("message", {})
+        calls = []
+        for i, call in enumerate(message.get("tool_calls") or []):
+            fn = call.get("function", {})
+            args = fn.get("arguments") or {}
+            calls.append({"id": call.get("id") or f"call_{i}", "name": fn.get("name", ""),
+                          "arguments": json.loads(args) if isinstance(args, str) else args})
+        return {"content": message.get("content") or "", "tool_calls": calls}
+    return chat
+
+
+def _make_openai_chat(api_key: str, base_url: str, model: str):
+    def chat(messages: list[dict], tools: list[dict]) -> dict:
+        wire = []
+        for m in messages:
+            if m["role"] == "tool":
+                wire.append({"role": "tool", "tool_call_id": m["tool_call_id"], "content": m["content"]})
+            elif m.get("tool_calls"):
+                wire.append({"role": "assistant", "content": m.get("content") or None, "tool_calls": [
+                    {"id": c["id"], "type": "function", "function": {"name": c["name"], "arguments": json.dumps(c["arguments"])}}
+                    for c in m["tool_calls"]]})
+            else:
+                wire.append({"role": m["role"], "content": m.get("content") or ""})
+        body = {"model": model, "messages": wire, "temperature": 0.1, "max_tokens": 2000}
+        if tools:
+            body["tools"] = [{"type": "function", "function": t} for t in tools]
+        headers = {"Authorization": f"Bearer {api_key}"} if api_key else {}
+        message = _post_json(f"{base_url.rstrip('/')}/chat/completions", body, headers)["choices"][0]["message"]
+        calls = []
+        for call in message.get("tool_calls") or []:
+            args = call["function"].get("arguments") or "{}"
+            try:
+                parsed = json.loads(args) if isinstance(args, str) else args
+            except json.JSONDecodeError:
+                parsed = {"_unreadable": args}
+            calls.append({"id": call.get("id", ""), "name": call["function"]["name"], "arguments": parsed})
+        return {"content": message.get("content") or "", "tool_calls": calls}
+    return chat
+
+
+def _make_anthropic_chat(api_key: str, model: str):
+    def chat(messages: list[dict], tools: list[dict]) -> dict:
+        system = "\n\n".join(m["content"] for m in messages if m["role"] == "system")
+        wire: list[dict] = []
+        for m in messages:
+            if m["role"] == "system":
+                continue
+            if m["role"] == "tool":
+                block = {"type": "tool_result", "tool_use_id": m["tool_call_id"], "content": m["content"]}
+                if wire and wire[-1]["role"] == "user" and isinstance(wire[-1]["content"], list):
+                    wire[-1]["content"].append(block)
+                else:
+                    wire.append({"role": "user", "content": [block]})
+            elif m.get("tool_calls"):
+                blocks = ([{"type": "text", "text": m["content"]}] if m.get("content") else []) + [
+                    {"type": "tool_use", "id": c["id"], "name": c["name"], "input": c["arguments"]} for c in m["tool_calls"]]
+                wire.append({"role": "assistant", "content": blocks})
+            else:
+                wire.append({"role": m["role"], "content": m.get("content") or ""})
+        body = {"model": model, "max_tokens": 2000, "system": system, "messages": wire}
+        if tools:
+            body["tools"] = [{"name": t["name"], "description": t["description"], "input_schema": t["parameters"]} for t in tools]
+        reply = _post_json("https://api.anthropic.com/v1/messages", body,
+                           {"x-api-key": api_key, "anthropic-version": "2023-06-01"})
+        text = "".join(b.get("text", "") for b in reply.get("content", []) if b.get("type") == "text")
+        calls = [{"id": b["id"], "name": b["name"], "arguments": b.get("input") or {}}
+                 for b in reply.get("content", []) if b.get("type") == "tool_use"]
+        return {"content": text, "tool_calls": calls}
+    return chat
+
+
+def get_chat_call():
+    """A chat-with-tools call for the configured model, or None when none is configured."""
+    config = _resolve()
+    if config is None:
+        return None
+    if config["provider"] == "anthropic":
+        return _make_anthropic_chat(config["api_key"], config["model"])
+    if config["provider"] == "ollama" and _is_ollama(config["base_url"]):
+        return _make_ollama_chat(config["base_url"], config["model"])
+    return _make_openai_chat(config["api_key"], config["base_url"], config["model"])
 
 
 def _make_openai_call(api_key: str, base_url: str, model: str):
