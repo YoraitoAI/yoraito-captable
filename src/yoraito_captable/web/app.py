@@ -183,6 +183,15 @@ def company_health(company_id: str, as_of_date: str = ""):
     return _json(findings(records, _as_of(as_of_date)))
 
 
+@app.get("/api/companies/{company_id}/valuations/history")
+def company_valuation_history(company_id: str):
+    """Every 409A, oldest first, with the shares valued, the implied value per share, and each change from the one
+    before explained as the company's value moving and the number of shares moving."""
+    from yoraito_captable.views import valuation_history
+    _, records = _company_records(company_id)
+    return _json(valuation_history(records))
+
+
 @app.get("/api/companies/{company_id}/stakeholders/{stakeholder_id}")
 def company_stakeholder(company_id: str, stakeholder_id: str, as_of_date: str = ""):
     """One stakeholder: holdings, grants with vesting and cost to exercise, issued stock, transactions."""

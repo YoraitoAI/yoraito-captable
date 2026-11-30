@@ -110,6 +110,8 @@ def main(argv=None):
     val_add.add_argument("--date", default="")
     val_add.add_argument("--provider", default="")
     val_add.add_argument("--methodology", default="")
+    val_add.add_argument("--shares", type=int, default=0, help="the fully diluted shares the report valued")
+    val_add.add_argument("--equity-value", type=float, default=0.0, help="the value of all equity the report concluded")
 
     # ownership
     own = sub.add_parser("ownership", help="Show ownership summary")
@@ -732,7 +734,7 @@ def _dispatch_write(args, service) -> bool:
         ("note", "add"): lambda store: service.add_note(store, args.company_id, args.investor_id, args.principal, args.interest,
                                                        args.date, args.maturity, args.cap, args.discount),
         ("valuation", "add"): lambda store: service.add_valuation(store, args.company_id, args.fmv, args.date, args.provider,
-                                                                 args.methodology),
+                                                                 args.methodology, args.shares, args.equity_value),
         ("plan", "add"): lambda store: service.add_plan(store, args.company_id, args.name, args.authorized, args.share_class,
                                                        args.board_approval),
         ("round", "add"): lambda store: service.add_round(store, args.company_id, args.name, args.date, args.price,

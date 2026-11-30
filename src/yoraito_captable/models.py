@@ -248,6 +248,10 @@ class Valuation:
     methodology: str = ""
     type: str = "409a"  # 409a, fair_market, etc.
     created_at: str = ""
+    # What the report valued, so a change in the price per share can be told apart: the company's value moving, or
+    # the number of shares. 0 when not recorded.
+    shares_valued: int = 0       # fully diluted shares the report divided by
+    equity_value: float = 0.0    # the value of all the company's equity the report concluded
 
 
 @dataclass
