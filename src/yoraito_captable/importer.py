@@ -240,6 +240,7 @@ def preview(store: CapTableStore, company_id: str, workbook: dict[str, list[list
         if outcome["ok"]:
             cap = ownership_of(load_company(store, company_id), company_id)
             outcome["result"] = {"fully_diluted": cap["total_fully_diluted"], "outstanding": cap["total_issued"],
+                                 "safes_and_notes_if_converted": cap["convertibles_as_converted"],
                                  "stakeholders": len(cap["stakeholders"]),
                                  "classes": [{"name": c["name"], "outstanding": c["outstanding"], "fully_diluted": c["fully_diluted"]}
                                              for c in cap["classes"]]}

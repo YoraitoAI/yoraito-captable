@@ -4,8 +4,13 @@ Two share counts:
 
 * **Issued**: shares actually outstanding. Restricted stock (RSA), exercised options, and RSUs that have vested
   (settled).
-* **Fully diluted**: issued, plus every outstanding option and SAR, unvested RSUs, and SAFEs and convertible notes
-  as converted. Preferred stock counts as converted to common: shares x the class's ``conversion_ratio``.
+* **Fully diluted**: issued, plus every outstanding option and SAR and unvested RSUs. Preferred stock counts as
+  converted to common: shares x the class's ``conversion_ratio``.
+
+SAFEs and convertible notes are not shares until a round converts them, so they are not in the fully diluted total
+(as on Carta and Pulley). Each one is still worked out as converted, in ``convertibles``, with the total if they all
+converted (``total_with_convertibles``). ``include_convertibles=True`` counts them in the shares and percentages, the
+pro forma view a priced round uses (``scenario_holders`` does).
 
 SAFEs and notes convert at their own terms, never at the 409A price (the 409A prices common stock for option grants
 and is far below any round price, so converting at it overstates the investor many times over):
@@ -199,6 +204,7 @@ def calculate_ownership(
     transactions: list[Transaction] | None = None,
     plans: list[EquityPlan] | None = None,
     include_unallocated_pool: bool = False,
+    include_convertibles: bool = False,
 ) -> dict:
     """Ownership on ``as_of_date`` (YYYY-MM-DD; empty means today), on a fully diluted or issued basis.
 
@@ -218,7 +224,8 @@ def calculate_ownership(
 
     def bucket(kind: str, key: str, name: str, type_: str = "") -> dict:
         return buckets.setdefault((kind, key), {"kind": kind, "id": key, "name": name, "type": type_, "authorized": 0,
-                                                 "outstanding": 0, "fully_diluted": 0, "raised": 0.0})
+                                                 "outstanding": 0, "fully_diluted": 0, "as_converted": 0,
+                                                 "raised": 0.0})
 
     def stock(holder: dict, share_class_id: str, quantity: int, conversion: int = 0) -> None:
         cls = class_by_id.get(share_class_id)
@@ -311,22 +318,30 @@ def calculate_ownership(
     for entry in convertibles:
         if entry["investor_id"] in holders:
             holders[entry["investor_id"]]["convertible"] += entry["shares"]
-            converted = bucket("convertibles", "", "SAFEs and notes (as converted)")
-            converted["fully_diluted"] += entry["shares"]
+            converted = bucket("convertibles", "", "SAFEs and notes (as converted)" if include_convertibles
+                               else "SAFEs and notes (not shares until they convert)")
+            converted["as_converted"] += entry["shares"]
+            if include_convertibles:
+                converted["fully_diluted"] += entry["shares"]
             converted["raised"] += next((s.amount for s in safes or [] if s.id == entry["id"]), None) or \
                 next((n.principal for n in notes or [] if n.id == entry["id"]), 0.0)
-            label = entry["kind"].upper() if entry["kind"] == "safe" else "Note"
-            held = holders[entry["investor_id"]]["holdings"]
-            held[label] = held.get(label, 0) + entry["shares"]
+            if include_convertibles:
+                label = entry["kind"].upper() if entry["kind"] == "safe" else "Note"
+                held = holders[entry["investor_id"]]["holdings"]
+                held[label] = held.get(label, 0) + entry["shares"]
     for pool in pools:
         if include_unallocated_pool and pool["available"] > 0:
             bucket("pool", pool["plan_id"], f"Available in {pool['name']}")["fully_diluted"] += pool["available"]
 
+    counted = 1 if include_convertibles else 0
+
     def shares(h: dict) -> int:
-        return h["issued"] + (h["conversion"] + h["options"] + h["units"] + h["convertible"] if fully_diluted else 0)
+        return h["issued"] + (h["conversion"] + h["options"] + h["units"] + counted * h["convertible"] if fully_diluted else 0)
 
     total_issued = sum(h["issued"] for h in holders.values())
-    total_fully_diluted = sum(h["issued"] + h["conversion"] + h["options"] + h["units"] + h["convertible"] for h in holders.values()) + unallocated
+    total_convertible = sum(h["convertible"] for h in holders.values())
+    total_fully_diluted = sum(h["issued"] + h["conversion"] + h["options"] + h["units"] for h in holders.values()) + unallocated \
+        + counted * total_convertible
     total = total_fully_diluted if fully_diluted else total_issued
     rows = []
     for s in stakeholders:
@@ -356,6 +371,9 @@ def calculate_ownership(
         "fully_diluted": fully_diluted,
         "total_issued": total_issued,
         "total_fully_diluted": total_fully_diluted,
+        "include_convertibles": include_convertibles,
+        "convertibles_as_converted": total_convertible,
+        "total_with_convertibles": total_fully_diluted + (1 - counted) * total_convertible,
         "total": total,
         "total_vested": sum(h["vested"] for h in holders.values()),
         "stakeholders": rows,
@@ -372,7 +390,7 @@ def _class_rows(buckets: dict, total_issued: int, total_fully_diluted: int) -> l
     order = {"stock": 0, "awards": 1, "pool": 2, "convertibles": 3}
     rows = []
     for entry in sorted(buckets.values(), key=lambda e: (order[e["kind"]], -e["fully_diluted"])):
-        if not entry["fully_diluted"] and not entry["outstanding"]:
+        if not entry["fully_diluted"] and not entry["outstanding"] and not entry["as_converted"]:
             continue
         rows.append({**entry, "raised": round(entry["raised"], 2),
                      "outstanding_percentage": round(entry["outstanding"] / total_issued * 100, 2) if total_issued else 0.0,

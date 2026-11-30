@@ -54,7 +54,8 @@ def create_company(name: str = Form(...), incorporation_date: str = Form(""), ju
 
 
 @app.get("/api/ownership/{company_id}")
-def get_ownership(company_id: str, as_of_date: str = "", fully_diluted: bool = True, include_unallocated_pool: bool = False):
+def get_ownership(company_id: str, as_of_date: str = "", fully_diluted: bool = True, include_unallocated_pool: bool = False,
+                  include_convertibles: bool = False):
     from yoraito_captable.records import load_company
     store = CapTableStore(source="web")
     try:
@@ -62,7 +63,8 @@ def get_ownership(company_id: str, as_of_date: str = "", fully_diluted: bool = T
     finally:
         store.close()
     from yoraito_captable.records import ownership_of
-    result = ownership_of(records, company_id, as_of_date, fully_diluted, None, include_unallocated_pool)
+    result = ownership_of(records, company_id, as_of_date, fully_diluted, None, include_unallocated_pool,
+                          include_convertibles)
     return JSONResponse(content=json.loads(json.dumps(result, default=str)))
 
 
@@ -154,22 +156,27 @@ def company_dashboard(company_id: str, as_of_date: str = ""):
 
 
 @app.get("/api/companies/{company_id}/captable")
-def company_captable(company_id: str, as_of_date: str = "", include_unallocated_pool: bool = False):
-    """The cap table on a date, by class (``classes``) and by stakeholder (``stakeholders``)."""
+def company_captable(company_id: str, as_of_date: str = "", include_unallocated_pool: bool = False,
+                     include_convertibles: bool = False):
+    """The cap table on a date, by class (``classes``) and by stakeholder (``stakeholders``). SAFEs and notes count
+    as shares only with ``include_convertibles``."""
     from yoraito_captable.records import ownership_of
     _, records = _company_records(company_id)
-    return _json(ownership_of(records, company_id, _as_of(as_of_date).isoformat(), True, None, include_unallocated_pool))
+    return _json(ownership_of(records, company_id, _as_of(as_of_date).isoformat(), True, None, include_unallocated_pool,
+                              include_convertibles))
 
 
 @app.get("/api/companies/{company_id}/captable.xlsx")
-def company_captable_xlsx(company_id: str, as_of_date: str = "", include_unallocated_pool: bool = False, detail: str = "full"):
+def company_captable_xlsx(company_id: str, as_of_date: str = "", include_unallocated_pool: bool = False, detail: str = "full",
+                          include_convertibles: bool = False):
     """The cap table on a date as an Excel file: a sheet by class and one by stakeholder, with formulas. ``detail``
     "summary" leaves out the stakeholder sheet, for sharing class totals only."""
     from fastapi.responses import Response
     from yoraito_captable.views import captable_xlsx
     company, records = _company_records(company_id)
     as_of = _as_of(as_of_date)
-    data = captable_xlsx(records, company_id, company.name, as_of, include_unallocated_pool, "summary" if detail == "summary" else "full")
+    data = captable_xlsx(records, company_id, company.name, as_of, include_unallocated_pool, "summary" if detail == "summary" else "full",
+                         include_convertibles)
     safe = "".join(ch if ch.isalnum() or ch in "-_" else "-" for ch in company.name).strip("-") or "company"
     return Response(content=data, media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
                     headers={"Content-Disposition": f'attachment; filename="{safe}-cap-table-{as_of.isoformat()}.xlsx"'})

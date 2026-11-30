@@ -51,9 +51,10 @@ def test_preview_saves_nothing_then_import_saves_everything(store):
     preview = importer.preview(store, company.id, book)
     assert preview["ok"] and not preview["imported"] and preview["unknown_sheets"] == []
     assert {s["sheet"]: s["added"] for s in preview["sheets"]}["Stock"] == 2
-    # 8,000,000 + 800,000 outstanding. Fully diluted adds 48,000 options and the post-money SAFE, which owns
-    # 100,000 / 10,000,000 = 1% of 8,848,000 / 0.99 = 8,937,373.7: 89,373 shares.
-    assert (preview["result"]["outstanding"], preview["result"]["fully_diluted"]) == (8_800_000, 8_937_373)
+    # 8,000,000 + 800,000 outstanding. Fully diluted adds 48,000 options. The post-money SAFE is not a share yet; it
+    # would own 100,000 / 10,000,000 = 1% of 8,848,000 / 0.99 = 8,937,373.7: 89,373 shares.
+    assert (preview["result"]["outstanding"], preview["result"]["fully_diluted"]) == (8_800_000, 8_848_000)
+    assert preview["result"]["safes_and_notes_if_converted"] == 89_373
     assert store.get_stakeholders(company.id) == [] and store.get_issuances(company.id) == []
 
     done = importer.preview(store, company.id, book, commit=True)

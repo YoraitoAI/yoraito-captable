@@ -83,15 +83,18 @@ def load_company(store: CapTableStore, company_id: str) -> CompanyRecords:
 
 
 def ownership_of(records: CompanyRecords, company_id: str, as_of_date: str = "", fully_diluted: bool = True,
-                 round_price_per_share: float | None = None, include_unallocated_pool: bool = False) -> dict:
-    """Ownership from everything recorded for a company: grants, issuances, transactions, plans, SAFEs and notes."""
+                 round_price_per_share: float | None = None, include_unallocated_pool: bool = False,
+                 include_convertibles: bool = False) -> dict:
+    """Ownership from everything recorded for a company: grants, issuances, transactions, plans, SAFEs and notes.
+    SAFEs and notes count in the shares only with ``include_convertibles`` (see ownership.py)."""
     from .ownership import calculate_ownership
 
     return calculate_ownership(company_id, records.stakeholders, records.share_classes, records.grants,
                                records.vesting_schedules, records.safes, records.notes, records.valuations,
                                as_of_date, fully_diluted, round_price_per_share, issuances=records.issuances,
                                transactions=records.transactions, plans=records.plans,
-                               include_unallocated_pool=include_unallocated_pool)
+                               include_unallocated_pool=include_unallocated_pool,
+                               include_convertibles=include_convertibles)
 
 
 def vesting_preset(name: str, cliff_months: int = 12, vesting_months: int = 48) -> VestingSchedule | None:
@@ -118,9 +121,10 @@ def scenario_holders(records: CompanyRecords, as_of_date: str = "") -> tuple[lis
     from .dilution import Shareholder
     from .ownership import calculate_ownership
 
+    # A priced round converts the SAFEs and notes, so here they count.
     result = calculate_ownership("", records.stakeholders, records.share_classes, records.grants, records.vesting_schedules,
                                  records.safes, records.notes, [], as_of_date, True, issuances=records.issuances,
-                                 transactions=records.transactions, plans=records.plans)
+                                 transactions=records.transactions, plans=records.plans, include_convertibles=True)
     holders = [Shareholder(row["name"], row["shares"], row["type"]) for row in result["stakeholders"] if row["shares"]]
     return holders, result["total_fully_diluted"]
 

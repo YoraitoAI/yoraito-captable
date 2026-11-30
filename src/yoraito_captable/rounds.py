@@ -31,7 +31,8 @@ def model_round(records: CompanyRecords, investment: float, pre_money: float, po
     if not 0 <= pool_percent < 100:
         raise ValueError("the pool is a percentage of the post-money shares, from 0 to under 100")
     as_of = as_of or date.today().isoformat()
-    today = ownership_of(records, "", as_of, True, None, False)
+    # The round converts the SAFEs and notes, so they are counted here and taken out just below.
+    today = ownership_of(records, "", as_of, True, None, False, include_convertibles=True)
     convertibles_today = sum(row["as_converted"] for row in today["stakeholders"])
     existing = today["total_fully_diluted"] - convertibles_today            # without SAFEs and notes
     available = sum(max(p["available"], 0) for p in today["pools"])

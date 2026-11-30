@@ -39,7 +39,9 @@ def test_the_workbook_with_two_mistakes_is_refused_by_sheet_and_row(store):
 def test_the_workbook_imports_the_whole_company(store):
     company = birchway(store)
     cap = ownership_of(load_company(store, company), company, "2026-11-23")
-    assert (cap["total_issued"], cap["total_fully_diluted"]) == (10_500_000, 10_855_552)
+    # The SAFEs and the note are not shares until they convert: 235,552 more if they did.
+    assert (cap["total_issued"], cap["total_fully_diluted"]) == (10_500_000, 10_620_000)
+    assert cap["total_with_convertibles"] == 10_855_552
     assert len(store.get_stakeholders(company)) == 9
 
 

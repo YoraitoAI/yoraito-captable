@@ -127,6 +127,7 @@ def dashboard(records: CompanyRecords, company_id: str, as_of: date) -> dict[str
         "snapshot": {
             "valuation": fmv,
             "fully_diluted": ownership["total_fully_diluted"],
+            "convertibles_as_converted": ownership["convertibles_as_converted"],
             "issued": ownership["total_issued"],
             "stakeholders": len(records.stakeholders),
             "plan_authorized": authorized,
@@ -267,10 +268,11 @@ def _xlsx(sheets: list[tuple[str, str]]) -> bytes:
 
 
 def captable_xlsx(records: CompanyRecords, company_id: str, company_name: str, as_of: date,
-                  include_unallocated_pool: bool = False, detail: str = "full") -> bytes:
+                  include_unallocated_pool: bool = False, detail: str = "full", include_convertibles: bool = False) -> bytes:
     """The cap table on ``as_of`` by class and by stakeholder. Percentages and totals are Excel formulas over the
     share counts, with the computed values cached so the file reads the same in any viewer."""
-    ownership = ownership_of(records, company_id, as_of.isoformat(), True, None, include_unallocated_pool)
+    ownership = ownership_of(records, company_id, as_of.isoformat(), True, None, include_unallocated_pool,
+                             include_convertibles)
     classes = ownership["classes"]
     n = len(classes)
     total_row = n + 2
@@ -285,7 +287,12 @@ def captable_xlsx(records: CompanyRecords, company_id: str, company_name: str, a
                      (f"=SUM(G2:G{total_row - 1})", round(sum(r["raised"] for r in classes), 2))])
     by_class.append([])
     by_class.append([f"{company_name}, as of {as_of.isoformat()}"
-                     + ("; fully diluted includes the available pool" if include_unallocated_pool else "")])
+                     + ("; fully diluted includes the available pool" if include_unallocated_pool else "")
+                     + ("; SAFEs and notes counted as converted" if include_convertibles else "")])
+    if ownership["convertibles_as_converted"] and not include_convertibles:
+        by_class.append([f"SAFEs and notes are not shares until they convert and are not in fully diluted. If they "
+                         f"converted: {ownership['convertibles_as_converted']:,} shares, "
+                         f"{ownership['total_with_convertibles']:,} in all."])
 
     people = ownership["stakeholders"]
     last = len(people) + 1

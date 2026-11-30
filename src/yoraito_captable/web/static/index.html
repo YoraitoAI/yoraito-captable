@@ -274,7 +274,7 @@ body.asking .shell { margin-right: 420px; }
 <script>
 "use strict";
 /* State: the selected company and the as-of date apply to every page. */
-const state = { companies: [], company: null, asOf: today(), view: "class", pool: false };
+const state = { companies: [], company: null, asOf: today(), view: "class", pool: false, conv: false };
 try { state.company = localStorage.getItem("captable.company"); } catch (e) {}
 
 function today() { const d = new Date(); return new Date(d.getTime() - d.getTimezoneOffset() * 60000).toISOString().slice(0, 10); }
@@ -430,7 +430,7 @@ pages.dashboard = async main => {
     <section class="panel"><header><h2>Your tasks</h2><span class="muted">As of ${dateText(d.as_of_date)}</span></header>${tasks}</section>
     <section class="panel snap" aria-label="Snapshot">
       <a href="#/valuations"><span>Latest FMV per share ${fmvBadge}</span><strong>${v.fmv_per_share !== null ? price(v.fmv_per_share) : "Not recorded"}</strong>${v.date ? `<em>${dateText(v.date)}, ${v.age_months} months</em>` : ""}</a>
-      <a href="#/captable"><span>Fully diluted shares</span><strong>${n(s.fully_diluted)}</strong><em>${n(s.issued)} outstanding</em></a>
+      <a href="#/captable"><span>Fully diluted shares</span><strong>${n(s.fully_diluted)}</strong><em>${n(s.issued)} outstanding${s.convertibles_as_converted ? `; SAFEs and notes would add ${n(s.convertibles_as_converted)}` : ""}</em></a>
       <a href="#/settings"><span>Equity plan used</span><strong>${s.plan_utilization !== null ? s.plan_utilization + "%" : "No plan"}</strong>${s.plan_authorized ? `<em>${n(s.plan_used)} of ${n(s.plan_authorized)}</em>` : ""}</a>
       <a href="#/stakeholders"><span>Stakeholders</span><strong>${n(s.stakeholders)}</strong></a>
       <a href="#/captable"><span>Raised (stock, SAFEs and notes)</span><strong>${s.raised ? money(s.raised) : "$0"}</strong></a>
@@ -440,22 +440,26 @@ pages.dashboard = async main => {
 
 pages.captable = async main => {
   main.innerHTML = skeleton(6);
-  const c = await api(`/api/companies/${cid()}/captable?${q()}&include_unallocated_pool=${state.pool}`);
+  const c = await api(`/api/companies/${cid()}/captable?${q()}&include_unallocated_pool=${state.pool}&include_convertibles=${state.conv}`);
+  const flags = `include_unallocated_pool=${state.pool}&include_convertibles=${state.conv}`;
   const raised = c.classes.reduce((a, r) => a + r.raised, 0);
   const controls = `<div class="row spread" style="margin-bottom:12px">
       <div class="row"><div class="seg" role="group" aria-label="View"><button type="button" data-view="class" aria-pressed="${state.view === "class"}">By class</button><button type="button" data-view="stakeholder" aria-pressed="${state.view === "stakeholder"}">By stakeholder</button></div>
-      <label class="row muted" style="gap:6px"><input type="checkbox" id="pool" ${state.pool ? "checked" : ""}> Count the available pool in fully diluted</label></div>
-      <div class="row"><a class="btn" href="/api/companies/${cid()}/captable.xlsx?${q()}&include_unallocated_pool=${state.pool}">Export .xlsx</a><a class="btn" href="/api/companies/${cid()}/captable.xlsx?${q()}&include_unallocated_pool=${state.pool}&detail=summary" title="Class totals only, without each holder">Export class totals</a></div></div>
-    <p class="lead">Outstanding counts shares issued on ${dateText(c.as_of_date)}. Fully diluted adds options, unvested RSUs, and SAFEs and notes as if they converted; preferred counts at its conversion ratio.</p>
-    <div class="totals"><div><span>Fully diluted</span><strong>${n(c.total_fully_diluted)}</strong></div><div><span>Outstanding</span><strong>${n(c.total_issued)}</strong></div><div><span>Raised</span><strong>${raised ? money(raised) : "$0"}</strong></div>${c.pools.map(p => `<div><span>Available in ${esc(p.name)}</span><strong>${n(p.available)}</strong></div>`).join("")}</div>`;
+      <label class="row muted" style="gap:6px"><input type="checkbox" id="pool" ${state.pool ? "checked" : ""}> Count the available pool in fully diluted</label>
+      <label class="row muted" style="gap:6px" title="Pro forma: as if every SAFE and note converted today"><input type="checkbox" id="conv" ${state.conv ? "checked" : ""}> Count SAFEs and notes as converted</label></div>
+      <div class="row"><a class="btn" href="/api/companies/${cid()}/captable.xlsx?${q()}&${flags}">Export .xlsx</a><a class="btn" href="/api/companies/${cid()}/captable.xlsx?${q()}&${flags}&detail=summary" title="Class totals only, without each holder">Export class totals</a></div></div>
+    <p class="lead">Outstanding counts shares issued on ${dateText(c.as_of_date)}. Fully diluted adds options and unvested RSUs; preferred counts at its conversion ratio. SAFEs and notes are not shares until a round converts them, so they are ${state.conv ? "counted here as if they converted (pro forma)" : "left out; tick the box to see them as converted"}.</p>
+    <div class="totals"><div><span>Fully diluted</span><strong>${n(c.total_fully_diluted)}</strong></div>${c.convertibles_as_converted && !c.include_convertibles ? `<div><span>SAFEs and notes if converted</span><strong>${n(c.convertibles_as_converted)}</strong></div>` : ""}<div><span>Outstanding</span><strong>${n(c.total_issued)}</strong></div><div><span>Raised</span><strong>${raised ? money(raised) : "$0"}</strong></div>${c.pools.map(p => `<div><span>Available in ${esc(p.name)}</span><strong>${n(p.available)}</strong></div>`).join("")}</div>`;
   let body;
   if (state.view === "class") {
     const rows = c.classes.map(r => {
       const sub = r.kind !== "stock";
-      return `<tr class="${sub ? "sub" : ""}"><td>${sub ? "" : `<span class="dot" style="background:${color(r.name)}"></span>`}${esc(r.name)}</td><td class="n">${n(r.authorized || "")}</td><td class="n">${sub ? "" : n(r.outstanding)}</td><td class="n">${sub ? "" : pct(r.outstanding_percentage)}</td><td class="n">${n(r.fully_diluted)}</td><td class="n">${pct(r.fully_diluted_percentage)}</td><td class="n">${money(r.raised)}</td></tr>`;
+      const notCounted = r.kind === "convertibles" && !c.include_convertibles;
+      const fd = notCounted ? `<span class="muted" title="Not counted: not shares until they convert">${n(r.as_converted)} if converted</span>` : n(r.fully_diluted);
+      return `<tr class="${sub ? "sub" : ""}"><td>${sub ? "" : `<span class="dot" style="background:${color(r.name)}"></span>`}${esc(r.name)}</td><td class="n">${n(r.authorized || "")}</td><td class="n">${sub ? "" : n(r.outstanding)}</td><td class="n">${sub ? "" : pct(r.outstanding_percentage)}</td><td class="n">${fd}</td><td class="n">${notCounted ? "" : pct(r.fully_diluted_percentage)}</td><td class="n">${money(r.raised)}</td></tr>`;
     });
     if (rows.length) rows.push(`<tr class="total"><td>Total</td><td></td><td class="n">${n(c.total_issued)}</td><td class="n">100.00%</td><td class="n">${n(c.total_fully_diluted)}</td><td class="n">100.00%</td><td class="n">${money(raised)}</td></tr>`);
-    body = table([{ label: "Class" }, { label: "Authorized", n: 1 }, { label: "Outstanding", n: 1, title: "Shares issued today" }, { label: "Outstanding %", n: 1 }, { label: "Fully diluted", n: 1, title: "As if every option, RSU, SAFE and note converted" }, { label: "Fully diluted %", n: 1 }, { label: "Raised", n: 1 }], rows,
+    body = table([{ label: "Class" }, { label: "Authorized", n: 1 }, { label: "Outstanding", n: 1, title: "Shares issued today" }, { label: "Outstanding %", n: 1 }, { label: "Fully diluted", n: 1, title: "As if every option and RSU were exercised or settled; SAFEs and notes only when counted as converted" }, { label: "Fully diluted %", n: 1 }, { label: "Raised", n: 1 }], rows,
       `<strong>No equity recorded on this date</strong>Issue stock or grants on the <a href="#/securities">Securities</a> page.`);
   } else {
     const people = c.stakeholders.filter(r => r.shares || r.type === "pool");
@@ -472,6 +476,7 @@ pages.captable = async main => {
   main.innerHTML = controls + `<section class="panel">${body}</section>` + (conv.length ? `<p class="muted">${conv.map(x => esc(`${x.kind.toUpperCase()} ${x.id} ${x.remark}.`)).join("<br>")}</p>` : "");
   main.querySelectorAll("[data-view]").forEach(b => b.onclick = () => { state.view = b.dataset.view; render(); });
   $("#pool", main).onchange = e => { state.pool = e.target.checked; render(); };
+  $("#conv", main).onchange = e => { state.conv = e.target.checked; render(); };
   main.querySelectorAll("tr.link").forEach(tr => tr.onclick = () => location.hash = tr.dataset.href);
   const search = $("#search", main);
   if (search) search.oninput = () => main.querySelectorAll("tbody tr").forEach(tr => { tr.hidden = !tr.textContent.toLowerCase().includes(search.value.toLowerCase()); });

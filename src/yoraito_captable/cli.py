@@ -116,7 +116,9 @@ def main(argv=None):
     own.add_argument("company_id")
     own.add_argument("--date", default="")
     own.add_argument("--fully-diluted", action=argparse.BooleanOptionalAction, default=True,
-                     help="count options, RSUs, SAFEs and notes (default); --no-fully-diluted counts issued shares only")
+                     help="count options and RSUs (default); --no-fully-diluted counts issued shares only")
+    own.add_argument("--include-convertibles", action="store_true",
+                     help="count SAFEs and notes as converted (pro forma); they are not shares until they convert")
     own.add_argument("--round-price", type=float, default=None, help="price per share of a priced round, for SAFE and note discounts")
     own.add_argument("--include-pool", action="store_true", help="add each plan's available pool to the fully diluted total")
 
@@ -416,10 +418,14 @@ def main(argv=None):
         store.close()
 
         from .records import ownership_of
-        result = ownership_of(records, company_id, args.date, args.fully_diluted, args.round_price, args.include_pool)
+        result = ownership_of(records, company_id, args.date, args.fully_diluted, args.round_price, args.include_pool,
+                              args.include_convertibles)
         print(f"\nOwnership Summary (as of {result['as_of_date']}):")
         print(f"  Issued shares: {result['total_issued']:,}")
         print(f"  Fully diluted shares: {result['total_fully_diluted']:,}")
+        if result["convertibles_as_converted"] and not args.include_convertibles:
+            print(f"  SAFEs and notes if converted: {result['convertibles_as_converted']:,} (not counted; "
+                  f"--include-convertibles counts them)")
         print(f"  Percentages of: {'fully diluted' if result['fully_diluted'] else 'issued'} shares")
         print()
         print(f"  {'Stakeholder':<25} {'Type':<12} {'Shares':>10} {'Vested':>10} {'%':>8}")

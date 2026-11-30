@@ -7,7 +7,7 @@ checks, so they keep working as the app changes.
 | File | What to do with it | What you should see |
 |---|---|---|
 | `Birchway Labs cap table (with two mistakes).xlsx` | **Import**, then **Preview** | 2 errors, nothing saved: Stock row 3 has a quantity of 3,500,000.5, and Grants row 2 names "Mira Patell", who is not a stakeholder |
-| `Birchway Labs cap table.xlsx` | **Import**, **Preview**, then **Import** | 3 classes, 9 stakeholders, the 2025 Stock Plan, a 409A, the Series Seed round, 4 stock issuances, 3 option grants, a SAFE and a note. 10,500,000 shares outstanding, 10,855,552 fully diluted |
+| `Birchway Labs cap table.xlsx` | **Import**, **Preview**, then **Import** | 3 classes, 9 stakeholders, the 2025 Stock Plan, a 409A, the Series Seed round, 4 stock issuances, 3 option grants, a SAFE and a note. 10,500,000 shares outstanding, 10,620,000 fully diluted (10,855,552 with the SAFE and the note counted as converted) |
 | `November grants.csv` | In a draft: **Paste from a spreadsheet** (or `yoraito-captable draft load`) | Two option grants. After a 409A of $0.45 on 2026-11-01, **Check for errors** stops Mira's $0.20 price |
 | `Offer letter - Ana Ruiz.docx` | In a draft: **Upload agreement** (add Ana Ruiz as a stakeholder first) | Holder, type, 30,000 shares, $0.45, grant, approval and expiry dates and vesting, each with the sentence it came from. The class is the company's only options class |
 | `Board consent - November 2026 grants.pdf`, `Signed option agreement - Ana Ruiz.pdf` | **Approval** under Ana's grant, on her page | The files are kept with the grant in the data folder |

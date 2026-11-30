@@ -58,8 +58,12 @@ The **Dashboard** has two parts:
 
 The two counts work like this:
 - **Outstanding** counts shares issued on the as-of date.
-- **Fully diluted** adds options, unvested RSUs, and SAFEs and notes as if they converted, and counts preferred at its
-  conversion ratio.
+- **Fully diluted** adds options and unvested RSUs, and counts preferred at its conversion ratio.
+
+SAFEs and convertible notes are not shares until a priced round converts them, so they are not in fully diluted or the
+percentages (as on Carta and Pulley). The cap table shows what they would convert into ("SAFEs and notes if
+converted"). Tick "Count SAFEs and notes as converted" for the pro forma view that counts them. Scenarios always
+convert them, since the round they model does.
 
 Tick "Count the available pool" to include the unissued plan shares. Change the **As of** date to see the cap table on
 any past date.

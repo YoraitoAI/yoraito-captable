@@ -27,14 +27,33 @@ def own(*, grants=(FOUNDER,), safes=(), notes=(), **options):
 
 def test_post_money_safes_own_amount_over_cap():
     # $1M at a $10M post-money cap on 9M shares: 10% of the company, 1M shares (not $1M / the 409A price).
-    result, rows = own(safes=[SAFE(id="s1", company_id="c", investor_id="a", amount=1_000_000, cap=10_000_000)])
+    result, rows = own(safes=[SAFE(id="s1", company_id="c", investor_id="a", amount=1_000_000, cap=10_000_000)],
+                       include_convertibles=True)
     assert rows["Angel"]["as_converted"] == 1_000_000 and rows["Angel"]["percentage"] == 10.0
     assert result["total_fully_diluted"] == 10_000_000 and result["total_issued"] == 9_000_000
     # Two post-money SAFEs (10% and 10%) share one capitalization: 9M / 0.8 = 11.25M.
     _, rows = own(safes=[SAFE(id="s1", company_id="c", investor_id="a", amount=1_000_000, cap=10_000_000),
-                         SAFE(id="s2", company_id="c", investor_id="b", amount=500_000, cap=5_000_000)])
+                         SAFE(id="s2", company_id="c", investor_id="b", amount=500_000, cap=5_000_000)],
+                  include_convertibles=True)
     assert rows["Angel"]["as_converted"] == 1_125_000 and rows["Fund"]["as_converted"] == 1_125_000
     assert rows["Angel"]["percentage"] == 10.0 and rows["Founder"]["percentage"] == 80.0
+
+
+def test_a_safe_is_not_a_share_until_it_converts():
+    # By default (as on Carta and Pulley) the SAFE is worked out as converted but not counted: the founder holds
+    # 100% of the fully diluted shares, and the SAFE's 1M shares are reported beside them.
+    safe = SAFE(id="s1", company_id="c", investor_id="a", amount=1_000_000, cap=10_000_000)
+    result, rows = own(safes=[safe])
+    assert result["include_convertibles"] is False
+    assert result["total_fully_diluted"] == 9_000_000 and rows["Founder"]["percentage"] == 100.0
+    assert rows["Angel"]["as_converted"] == 1_000_000 and rows["Angel"]["shares"] == 0 and rows["Angel"]["holdings"] == {}
+    assert result["convertibles_as_converted"] == 1_000_000 and result["total_with_convertibles"] == 10_000_000
+    converted = next(c for c in result["classes"] if c["kind"] == "convertibles")
+    assert (converted["fully_diluted"], converted["as_converted"], converted["raised"]) == (0, 1_000_000, 1_000_000)
+    # Counted as converted (pro forma), the same SAFE is 10% and the totals agree.
+    counted, rows = own(safes=[safe], include_convertibles=True)
+    assert counted["total_fully_diluted"] == counted["total_with_convertibles"] == 10_000_000
+    assert rows["Angel"]["holdings"] == {"SAFE": 1_000_000}
 
 
 def test_the_409a_price_is_never_a_conversion_price():

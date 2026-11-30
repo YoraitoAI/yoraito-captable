@@ -45,19 +45,19 @@ def birchway(monkeypatch):
 
 def test_it_answers_from_the_cap_table_and_says_what_it_read(birchway):
     store, company = birchway
-    model = Script(call("cap_table"), say("Rhea Castillo holds the most: 5,000,000 shares, 46.06% fully diluted."))
+    model = Script(call("cap_table"), say("Rhea Castillo holds the most: 5,000,000 shares, 47.08% fully diluted."))
     result = ask(store, company, [{"role": "user", "content": "Who owns the most?"}], "2026-11-23", chat=model)
     assert result["error"] is None and result["unchecked"] == []
     assert result["steps"] == [{"tool": "cap_table", "label": "Read the cap table on 23 Nov 2026", "href": "#/captable", "ok": True}]
     tool_reply = model.seen[1][-1]
-    assert tool_reply["role"] == "tool" and '"fully_diluted_shares": "10,855,552"' in tool_reply["content"]
+    assert tool_reply["role"] == "tool" and '"fully_diluted_shares": "10,620,000"' in tool_reply["content"]
 
 
 def test_a_number_that_is_not_in_the_data_is_flagged(birchway):
     store, company = birchway
-    model = Script(call("cap_table"), say("The founders hold 46% and 32%, so 78.30% together."))
+    model = Script(call("cap_table"), say("The founders hold 47% and 33%, so 80.05% together."))
     result = ask(store, company, [{"role": "user", "content": "What do the founders hold?"}], "2026-11-23", chat=model)
-    assert result["unchecked"] == ["78.30%"]          # 46% and 32% are roundings of 46.06 and 32.24; the sum is not data
+    assert result["unchecked"] == ["80.05%"]          # 47% and 33% are roundings of 47.08 and 32.96; the sum is not data
 
 
 def test_numbers_are_matched_at_the_precision_written():

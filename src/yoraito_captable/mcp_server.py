@@ -258,10 +258,13 @@ def captable_list(what: str, company_id: str = "") -> str:
 
 @tool(READ)
 def captable_ownership(company_id: str, as_of_date: str = "", fully_diluted: bool = True,
-                       round_price_per_share: float = 0.0, include_unallocated_pool: bool = False) -> str:
+                       round_price_per_share: float = 0.0, include_unallocated_pool: bool = False,
+                       include_convertibles: bool = False) -> str:
     """Ownership on a fully diluted or issued basis, on as_of_date (grants, issuances and transactions after it are
-    left out). SAFEs and notes convert at their cap (or, with round_price_per_share, the lower of the cap price and the
-    discounted round price). include_unallocated_pool adds each plan's unissued pool to the fully diluted total."""
+    left out). SAFEs and notes are not shares until they convert: they are listed in convertibles with the shares they
+    would convert into (at their cap or, with round_price_per_share, the lower of the cap price and the discounted
+    round price) and counted only with include_convertibles. include_unallocated_pool adds each plan's unissued pool
+    to the fully diluted total."""
     from yoraito_captable.records import load_company
     store = CapTableStore(source="mcp")
     try:
@@ -270,7 +273,7 @@ def captable_ownership(company_id: str, as_of_date: str = "", fully_diluted: boo
         store.close()
     from yoraito_captable.records import ownership_of
     result = ownership_of(records, company_id, as_of_date, fully_diluted, round_price_per_share or None,
-                          include_unallocated_pool)
+                          include_unallocated_pool, include_convertibles)
     return json.dumps(result, indent=2)
 
 

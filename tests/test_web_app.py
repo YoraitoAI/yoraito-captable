@@ -77,8 +77,16 @@ def test_captable_by_class_adds_up_to_fully_diluted(acme):
     assert (rows["Common"]["authorized"], rows["Common"]["outstanding"], rows["Common"]["raised"]) == (10_000_000, 8_000_000, 800.0)
     assert rows["Options and awards: 2025 Plan"]["fully_diluted"] == 48_000
     assert rows["Available in 2025 Plan"]["fully_diluted"] == 952_000
-    assert rows["SAFEs and notes (as converted)"]["raised"] == 100_000
+    safes = rows["SAFEs and notes (not shares until they convert)"]
+    assert safes["raised"] == 100_000 and safes["fully_diluted"] == 0 and safes["as_converted"] > 0
     assert sum(row["fully_diluted"] for row in table["classes"]) == table["total_fully_diluted"]
+    assert table["total_with_convertibles"] == table["total_fully_diluted"] + safes["as_converted"]
+    counted = client.get(f"/api/companies/{cid}/captable?as_of_date=2026-01-15&include_unallocated_pool=true"
+                         "&include_convertibles=true").json()
+    as_converted = {row["name"]: row for row in counted["classes"]}["SAFEs and notes (as converted)"]
+    assert as_converted["fully_diluted"] == safes["as_converted"]
+    assert counted["total_fully_diluted"] == table["total_with_convertibles"]
+    assert sum(row["fully_diluted"] for row in counted["classes"]) == counted["total_fully_diluted"]
     founder = next(r for r in table["stakeholders"] if r["name"] == "Founder")
     assert founder["holdings"] == {"Common": 8_000_000}
 

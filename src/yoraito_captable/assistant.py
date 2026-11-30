@@ -97,6 +97,8 @@ def t_cap_table(ctx: Context, args: dict) -> dict:
     on = _date_arg(args, ctx)
     result = ownership_of(ctx.records, ctx.company_id, on, True, None, False)
     return {"as_of": on, "issued_shares": result["total_issued"], "fully_diluted_shares": result["total_fully_diluted"],
+            # Not shares until a round converts them, so not in fully diluted or the percentages.
+            "safes_and_notes_shares_if_converted": result["convertibles_as_converted"],
             "holders": [{"name": r["name"], "type": r["type"], "issued_shares": r["issued"], "fully_diluted_shares": r["shares"],
                          "fully_diluted_percent": r["percentage"], "vested_shares": r["vested"], "holds": r["holdings"]}
                         for r in result["stakeholders"]]}
