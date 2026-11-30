@@ -183,6 +183,15 @@ def company_health(company_id: str, as_of_date: str = ""):
     return _json(findings(records, _as_of(as_of_date)))
 
 
+@app.get("/api/companies/{company_id}/vesting")
+def company_vesting(company_id: str, as_of_date: str = ""):
+    """Each stakeholder's vesting on a date: vested and unvested shares in active grants, schedules, the next cliff,
+    the next vesting date and the date everything has vested. Keyed by stakeholder id."""
+    from yoraito_captable.views import vesting_summary
+    _, records = _company_records(company_id)
+    return _json(vesting_summary(records, _as_of(as_of_date)))
+
+
 @app.get("/api/companies/{company_id}/stakeholders/{stakeholder_id}")
 def company_stakeholder(company_id: str, stakeholder_id: str, as_of_date: str = ""):
     """One stakeholder: holdings, grants with vesting and cost to exercise, issued stock, transactions."""

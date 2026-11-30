@@ -10,10 +10,10 @@ from typing import Any
 from xml.sax.saxutils import escape
 
 from .checks import anomaly_findings, compliance_findings
-from .models import GrantStatus
+from .models import GrantStatus, GrantType
 from .ownership import OPTIONS, positions
 from .records import CompanyRecords, ownership_of
-from .vesting import calculate_vested, parse_date
+from .vesting import calculate_vested, describe_schedule, parse_date, vesting_dates
 
 
 def _months_between(start: date, end: date) -> int:
@@ -167,7 +167,10 @@ def stakeholder_detail(records: CompanyRecords, company_id: str, stakeholder_id:
                        "board_consent_document": grant.board_consent_document or "", "agreement_document": grant.agreement_document or "",
                        "cliff_months": schedule.cliff_months if schedule else 0,
                        "vesting_months": schedule.vesting_months if schedule else 0,
-                       "vesting_start": grant.vesting_start or grant.grant_date})
+                       "vesting_start": grant.vesting_start or grant.grant_date,
+                       "schedule": describe_schedule(schedule),
+                       **(vesting_dates(grant, schedule, as_of.isoformat()) if grant.status == GrantStatus.ACTIVE and kept > vested
+                          else {"cliff_date": "", "next_vest_date": "", "fully_vested_date": ""})})
     stock = []
     for issuance in records.issuances:
         held = holdings.get(issuance.id, {}).get(stakeholder_id, 0)
@@ -182,6 +185,36 @@ def stakeholder_detail(records: CompanyRecords, company_id: str, stakeholder_id:
     return {"stakeholder": {"id": person.id, "name": person.name, "type": person.type.value, "email": person.email},
             "as_of_date": as_of.isoformat(), "row": row, "grants": grants, "stock": stock, "transactions": transactions,
             "fmv_per_share": fmv}
+
+
+def vesting_summary(records: CompanyRecords, as_of: date) -> dict[str, dict[str, Any]]:
+    """Each stakeholder's vesting on ``as_of``, for the stakeholder list: shares vested and still unvested in their
+    active grants, the schedules in words, the next cliff not yet reached, the next date anything vests and the date
+    everything has vested. Stock issued outright has no vesting and is not counted here."""
+    moves, _ = positions(records.grants, records.issuances, records.transactions, as_of)
+    out: dict[str, dict[str, Any]] = {}
+    for grant in records.grants:
+        if grant.status != GrantStatus.ACTIVE or grant.grant_type == GrantType.CBU or grant.grant_date > as_of.isoformat():
+            continue
+        schedule = records.vesting_schedules.get(grant.vesting_schedule_id) if grant.vesting_schedule_id else None
+        move = moves.get(grant.id, {"exercised": 0, "cancelled": 0, "repurchased": 0})
+        kept = max(grant.quantity - move["cancelled"] - move["repurchased"], 0)
+        vested = min(calculate_vested(grant, schedule, as_of.isoformat()).vested, kept)
+        entry = out.setdefault(grant.stakeholder_id, {"vested": 0, "unvested": 0, "schedules": [], "cliff_date": "",
+                                                      "next_vest_date": "", "fully_vested_date": ""})
+        entry["vested"] += vested
+        entry["unvested"] += kept - vested
+        text = describe_schedule(schedule)
+        if text not in entry["schedules"]:
+            entry["schedules"].append(text)
+        if kept > vested:
+            dates = vesting_dates(grant, schedule, as_of.isoformat())
+            if dates["cliff_date"] > as_of.isoformat():
+                entry["cliff_date"] = min(filter(None, [entry["cliff_date"], dates["cliff_date"]]))
+            if dates["next_vest_date"]:
+                entry["next_vest_date"] = min(filter(None, [entry["next_vest_date"], dates["next_vest_date"]]))
+            entry["fully_vested_date"] = max(entry["fully_vested_date"], dates["fully_vested_date"])
+    return out
 
 
 # ---- Excel export (a plain .xlsx written with the standard library) ----------------------------------------------

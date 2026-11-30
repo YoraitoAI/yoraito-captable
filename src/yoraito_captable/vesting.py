@@ -71,6 +71,58 @@ def months_completed(start: date, end: date) -> int:
     return max(months, 0)
 
 
+def add_months(start: date, months: int) -> date:
+    """The date ``months`` whole months after ``start``, on the same day or the month's last day when it is shorter:
+    the day :func:`months_completed` counts that month as complete."""
+    total = start.month - 1 + months
+    year, month = start.year + total // 12, total % 12 + 1
+    return date(year, month, min(start.day, calendar.monthrange(year, month)[1]))
+
+
+def describe_schedule(schedule: VestingSchedule | None) -> str:
+    """The schedule in words: "4 years monthly, 1-year cliff", "Vested when granted"."""
+    if schedule is None:
+        return "Vested when granted"
+
+    def span(months: int) -> str:
+        if months % 12 == 0:
+            years = months // 12
+            return f"{years} year" + ("s" if years != 1 else "")
+        return f"{months} month" + ("s" if months != 1 else "")
+
+    if schedule.type in (VestingType.LINEAR, VestingType.CLIFF):
+        if schedule.vesting_months <= 0:
+            return "Vested when granted"
+        cliff = schedule.cliff_months if schedule.type == VestingType.CLIFF else 0
+        text = f"{span(schedule.vesting_months)} monthly"
+        return text + (f", {span(cliff).replace(' ', '-').rstrip('s')} cliff" if cliff else ", no cliff")
+    steps = len(schedule.custom_schedule or [])
+    return f"Milestones ({steps} step{'s' if steps != 1 else ''})"
+
+
+def vesting_dates(grant: EquityGrant, schedule: VestingSchedule | None, as_of_date: str) -> dict:
+    """When a grant's cliff is, when it next vests after ``as_of_date`` and when it is fully vested (ISO dates, empty
+    when there is none: no schedule, no cliff, or nothing left to vest)."""
+    if schedule is None:
+        return {"cliff_date": "", "next_vest_date": "", "fully_vested_date": ""}
+    as_of = parse_date(as_of_date) if as_of_date else date.today()
+    start = parse_date(grant.vesting_start or grant.grant_date)
+    elapsed = months_completed(start, as_of) if as_of >= start else -1
+    if schedule.type in (VestingType.LINEAR, VestingType.CLIFF):
+        cliff = schedule.cliff_months if schedule.type == VestingType.CLIFF else 0
+        total = max(schedule.vesting_months, 0)
+        steps = [m for m in range(max(cliff, 1), total + 1)] if total else []
+        cliff_date = add_months(start, cliff).isoformat() if cliff else ""
+    else:
+        steps = sorted({int(step.get("month", 0)) for step in schedule.custom_schedule or []})
+        cliff_date = ""
+        total = steps[-1] if steps else 0
+    upcoming = [m for m in steps if m > elapsed]
+    return {"cliff_date": cliff_date,
+            "next_vest_date": add_months(start, upcoming[0]).isoformat() if upcoming else "",
+            "fully_vested_date": add_months(start, total).isoformat() if steps else ""}
+
+
 # Kept for callers of the old private names.
 _parse_date = parse_date
 _months_between = months_completed
