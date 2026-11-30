@@ -256,7 +256,7 @@ body.asking .shell { margin-right: 420px; }
       <a href="#/reports" data-page="reports">Reports</a>
       <a href="#/activity" data-page="activity">Activity</a>
       <hr>
-      <a href="#/settings" data-page="settings">Classes, plans and rounds</a>
+      <a href="#/settings" data-page="settings">Share classes, plans and rounds</a>
       <a href="#/import" data-page="import">Import</a>
     </nav>
   </aside>
@@ -319,7 +319,8 @@ function field(f, value) {
     const v = value ?? f.value ?? "";
     input = `<input id="${id}" name="${f.name}" type="${f.type || "text"}"${f.step ? ` step="${f.step}"` : ""}${f.min !== undefined ? ` min="${f.min}"` : ""} value="${esc(v)}"${f.required ? " required" : ""}${f.placeholder ? ` placeholder="${esc(f.placeholder)}"` : ""}>`;
   }
-  return `<div class="field" data-name="${f.name}"><label for="${id}">${esc(f.label)}${req}</label>${input}${f.help ? `<span class="help">${esc(f.help)}</span>` : ""}</div>`;
+  const link = f.link ? `<a class="help" href="${esc(f.link.href)}">${esc(f.link.label)}</a>` : "";
+  return `<div class="field" data-name="${f.name}"><label for="${id}">${esc(f.label)}${req}</label>${input}${f.help ? `<span class="help">${esc(f.help)}</span>` : ""}${link}</div>`;
 }
 function form(fields, submitLabel, onSubmit, extra = "") {
   const wrap = document.createElement("form");
@@ -344,11 +345,11 @@ function form(fields, submitLabel, onSubmit, extra = "") {
   });
   return wrap;
 }
-function addPanel(title, buttonLabel, fields, submitLabel, onSubmit, open = false) {
+function addPanel(title, buttonLabel, fields, submitLabel, onSubmit, open = false, primary = false) {
   const box = document.createElement("details");
   box.className = "add panel";
   box.open = !!open;
-  box.innerHTML = `<summary class="body row spread"><strong>${esc(title)}</strong><span class="btn small">${esc(buttonLabel)}</span></summary><div class="body"></div>`;
+  box.innerHTML = `<summary class="body row spread"><strong>${esc(title)}</strong><span class="btn small${primary ? " primary" : ""}">${esc(buttonLabel)}</span></summary><div class="body"></div>`;
   box.lastElementChild.append(form(fields, submitLabel, async v => { await onSubmit(v); box.open = false; }));
   return box;
 }
@@ -445,7 +446,7 @@ pages.captable = async main => {
   const controls = `<div class="row spread" style="margin-bottom:12px">
       <div class="row"><div class="seg" role="group" aria-label="View"><button type="button" data-view="class" aria-pressed="${state.view === "class"}">By class</button><button type="button" data-view="stakeholder" aria-pressed="${state.view === "stakeholder"}">By stakeholder</button></div>
       <label class="row muted" style="gap:6px"><input type="checkbox" id="pool" ${state.pool ? "checked" : ""}> Count the available pool in fully diluted</label></div>
-      <div class="row"><a class="btn" href="/api/companies/${cid()}/captable.xlsx?${q()}&include_unallocated_pool=${state.pool}">Export .xlsx</a><a class="btn" href="/api/companies/${cid()}/captable.xlsx?${q()}&include_unallocated_pool=${state.pool}&detail=summary" title="Class totals only, without each holder">Export class totals</a></div></div>
+      <div class="row"><a class="btn" href="#/settings/class">Add share class</a><a class="btn" href="/api/companies/${cid()}/captable.xlsx?${q()}&include_unallocated_pool=${state.pool}">Export .xlsx</a><a class="btn" href="/api/companies/${cid()}/captable.xlsx?${q()}&include_unallocated_pool=${state.pool}&detail=summary" title="Class totals only, without each holder">Export class totals</a></div></div>
     <p class="lead">Outstanding counts shares issued on ${dateText(c.as_of_date)}. Fully diluted adds options, unvested RSUs, and SAFEs and notes as if they converted; preferred counts at its conversion ratio.</p>
     <div class="totals"><div><span>Fully diluted</span><strong>${n(c.total_fully_diluted)}</strong></div><div><span>Outstanding</span><strong>${n(c.total_issued)}</strong></div><div><span>Raised</span><strong>${raised ? money(raised) : "$0"}</strong></div>${c.pools.map(p => `<div><span>Available in ${esc(p.name)}</span><strong>${n(p.available)}</strong></div>`).join("")}</div>`;
   let body;
@@ -578,7 +579,7 @@ pages.securities = async (main, tab = "grants") => {
   if (tab === "grants") {
     sec.append(addPanel("Grant options, RSUs or restricted stock", "New grant", [
       { name: "stakeholder_id", label: "Stakeholder", type: "select", required: true, options: people },
-      { name: "share_class_id", label: "Share class", type: "select", required: true, options: opts(l["share-classes"], c => `${c.name} (${c.type})`) },
+      { name: "share_class_id", label: "Share class", type: "select", required: true, options: opts(l["share-classes"], c => `${c.name} (${c.type})`), link: { href: "#/settings/class", label: "Add a share class" } },
       { name: "grant_type", label: "Type", type: "select", required: true, value: "iso", options: [["iso", "ISO"], ["nso", "NSO"], ["rsu", "RSU"], ["rsa", "RSA"], ["sar", "SAR"]].map(([value, label]) => ({ value, label })) },
       { name: "quantity", label: "Quantity", type: "number", min: 1, required: true },
       { name: "exercise_price", label: "Exercise price", type: "number", step: "any", min: 0, value: latest ? latest.fmv_per_share : "", help: latest ? `From the 409A of ${dateText(latest.date)}` : "No 409A recorded; options need one" },
@@ -595,7 +596,7 @@ pages.securities = async (main, tab = "grants") => {
   } else if (tab === "stock") {
     sec.append(addPanel("Issue stock with the price paid", "Issue stock", [
       { name: "stakeholder_id", label: "Stakeholder", type: "select", required: true, options: people },
-      { name: "share_class_id", label: "Share class", type: "select", required: true, options: opts(l["share-classes"].filter(c => ["common", "preferred", "rsa"].includes(c.type)), c => `${c.name} (${c.type})`) },
+      { name: "share_class_id", label: "Share class", type: "select", required: true, options: opts(l["share-classes"].filter(c => ["common", "preferred", "rsa"].includes(c.type)), c => `${c.name} (${c.type})`), link: { href: "#/settings/class", label: "Add a share class" } },
       { name: "quantity", label: "Quantity", type: "number", min: 1, required: true },
       { name: "price_per_share", label: "Price per share", type: "number", step: "any", min: 0, help: "Defaults to the round's price" },
       { name: "issue_date", label: "Issue date", type: "date", help: "Defaults to the round's close date, else today" },
@@ -931,14 +932,14 @@ pages.settings = async (main, arg) => {
   const l = await lists("share-classes", "plans", "rounds");
   main.innerHTML = '<div class="stack" id="set"></div>';
   const set = $("#set", main);
-  set.append(addPanel("Share classes", "Add class", [
-    { name: "name", label: "Name", required: true, placeholder: "Common, or Series Seed Preferred" },
+  set.append(addPanel("Share classes", "Add share class", [
+    { name: "name", label: "Name", required: true, placeholder: "Common, Class B Common, Series A-1 Preferred", help: "Any name. The type sets how the class counts" },
     { name: "type", label: "Type", type: "select", required: true, value: "common", options: ["common", "preferred", "option", "rsu", "rsa", "warrant"].map(x => ({ value: x, label: x })) },
     { name: "authorized_shares", label: "Authorized shares", type: "number", min: 0 },
     { name: "issue_price", label: "Original issue price", type: "number", step: "any", min: 0, help: "Preferred: the liquidation preference is per share at this price" },
     { name: "liquidation_pref", label: "Preference multiple", type: "number", step: "any", min: 0, value: 1 },
     { name: "conversion_ratio", label: "Conversion ratio", type: "number", step: "any", min: 0, value: 1, help: "Common shares per preferred share" },
-  ], "Add class", async v => { await post(`/api/companies/${cid()}/records/share-classes`, v); toast("Class added"); render(); }, arg === "class" && l["share-classes"].length > 0));
+  ], "Add class", async v => { await post(`/api/companies/${cid()}/records/share-classes`, v); toast("Class added"); render(); }, arg === "class" && l["share-classes"].length > 0, true));
   if (!l["share-classes"].length) {
     const quick = document.createElement("section"); quick.className = "panel";
     quick.innerHTML = `<div class="body row spread"><span>Most companies start with <strong>Common</strong> stock and an <strong>Options</strong> class for the plan's grants. Add preferred when you raise a priced round.</span><button class="btn primary" type="button" id="quickclasses">Add Common and Options</button></div>`;
@@ -988,7 +989,7 @@ pages.settings = async (main, arg) => {
 };
 
 /* ---------- shell ---------- */
-const titles = { reports: "Reports", scenarios: "Scenarios", compliance: "Compliance", import: "Import a cap table", issue: "Issue equity", dashboard: "Dashboard", captable: "Cap table", stakeholders: "Stakeholders", securities: "Securities", valuations: "Valuations (409A)", health: "Health checks", activity: "Activity", settings: "Classes, plans and rounds" };
+const titles = { reports: "Reports", scenarios: "Scenarios", compliance: "Compliance", import: "Import a cap table", issue: "Issue equity", dashboard: "Dashboard", captable: "Cap table", stakeholders: "Stakeholders", securities: "Securities", valuations: "Valuations (409A)", health: "Health checks", activity: "Activity", settings: "Share classes, plans and rounds" };
 function setTitle(text) { const h = $("#title"); if (h) h.textContent = text; document.title = `${text} · yoraito-captable`; }
 
 function welcome(main) {
