@@ -174,7 +174,9 @@ def export_ocf(records: CompanyRecords, company) -> dict[str, dict]:
              for p in records.plans]
     valuations = [{"object_type": "VALUATION", "id": v.id, "price_per_share": money(v.fmv_per_share), "effective_date": v.date,
                    "valuation_type": "409A", "stock_class_id": common.id, **({"provider": v.provider} if v.provider else {}),
-                   "comments": [f"yoraito:methodology={v.methodology}"] if v.methodology else []} for v in records.valuations]
+                   "comments": ([f"yoraito:methodology={v.methodology}"] if v.methodology else [])
+                   + ([f"yoraito:shares_valued={v.shares_valued}"] if v.shares_valued else [])
+                   + ([f"yoraito:equity_value={v.equity_value:g}"] if v.equity_value else [])} for v in records.valuations]
 
     ledger = _Ledger()
     txs: list[dict] = []
@@ -411,8 +413,10 @@ def _apply(store: CapTableStore, company_id: str, files: dict[str, dict]) -> dic
         if made:
             ids[p["id"]] = made.id
     for v in _items(files, "OCF_VALUATIONS_FILE"):
-        attempt("valuation", lambda v=v: service.add_valuation(store, company_id, float(v["price_per_share"]["amount"]), v["effective_date"],
-                                                                v.get("provider", ""), _meta(v.get("comments")).get("methodology", "")))
+        meta = _meta(v.get("comments"))
+        attempt("valuation", lambda v=v, meta=meta: service.add_valuation(
+            store, company_id, float(v["price_per_share"]["amount"]), v["effective_date"], v.get("provider", ""),
+            meta.get("methodology", ""), int(meta.get("shares_valued") or 0), float(meta.get("equity_value") or 0)))
 
     txs = _items(files, "OCF_TRANSACTIONS_FILE")
     stock_by_security = {t["security_id"]: t for t in txs if t["object_type"] == "TX_STOCK_ISSUANCE"}

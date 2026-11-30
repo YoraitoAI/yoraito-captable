@@ -129,10 +129,14 @@ def captable_add_note(company_id: str, investor_id: str, principal: float, inter
 
 
 @tool(WRITE)
-def captable_track_valuation(company_id: str, fmv_per_share: float, date: str = "", provider: str = "") -> str:
-    """Record a 409A valuation."""
-    val = _write(lambda service, store: service.add_valuation(store, company_id, fmv_per_share, date, provider))
-    return json.dumps({"id": val.id, "fmv_per_share": val.fmv_per_share, "date": val.date}, indent=2)
+def captable_track_valuation(company_id: str, fmv_per_share: float, date: str = "", provider: str = "",
+                             methodology: str = "", shares_valued: int = 0, equity_value: float = 0.0) -> str:
+    """Record a 409A valuation. shares_valued (the fully diluted shares the report valued) and equity_value (the value
+    it concluded for all equity) are optional and tell an FMV change from a share count change."""
+    val = _write(lambda service, store: service.add_valuation(store, company_id, fmv_per_share, date, provider, methodology,
+                                                              shares_valued, equity_value))
+    return json.dumps({"id": val.id, "fmv_per_share": val.fmv_per_share, "date": val.date,
+                       "shares_valued": val.shares_valued, "equity_value": val.equity_value}, indent=2)
 
 
 @tool(WRITE)

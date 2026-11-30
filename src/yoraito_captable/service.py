@@ -282,12 +282,17 @@ def add_note(store: CapTableStore, company_id: str, investor_id: str, principal:
 
 
 def add_valuation(store: CapTableStore, company_id: str, fmv_per_share: float, valuation_date: str = "",
-                  provider: str = "", methodology: str = "") -> Valuation:
+                  provider: str = "", methodology: str = "", shares_valued: int = 0, equity_value: float = 0.0) -> Valuation:
+    """A 409A. ``shares_valued`` (the fully diluted shares the report divided by) and ``equity_value`` (the value it
+    concluded for all the company's equity) are optional; with them a change in FMV can be told apart into the
+    company's value moving and the number of shares changing."""
     get_company(store, company_id)
     _positive(fmv_per_share, "fair market value per share")
+    _positive(shares_valued or 0, "shares valued", allow_zero=True)
+    _positive(equity_value or 0, "equity value", allow_zero=True)
     valuation = Valuation(id=new_id(), company_id=company_id, date=_date(valuation_date, "valuation date"),
                           fmv_per_share=fmv_per_share, provider=(provider or "").strip(), methodology=(methodology or "").strip(),
-                          created_at=_now())
+                          created_at=_now(), shares_valued=int(shares_valued or 0), equity_value=float(equity_value or 0))
     store.save_valuation(valuation)
     return valuation
 
@@ -644,8 +649,15 @@ def update_round(store: CapTableStore, round_id: str, name: str | None = None, c
 
 
 def update_valuation(store: CapTableStore, valuation_id: str, fmv_per_share: float | None = None, valuation_date: str | None = None,
-                     provider: str | None = None, methodology: str | None = None, company_id: str | None = None) -> Valuation:
+                     provider: str | None = None, methodology: str | None = None, company_id: str | None = None,
+                     shares_valued: int | None = None, equity_value: float | None = None) -> Valuation:
     v = get_record(store, "valuations", valuation_id, company_id)
+    if shares_valued is not None:
+        _positive(shares_valued, "shares valued", allow_zero=True)
+        v.shares_valued = int(shares_valued)
+    if equity_value is not None:
+        _positive(equity_value, "equity value", allow_zero=True)
+        v.equity_value = float(equity_value)
     if fmv_per_share is not None:
         _positive(fmv_per_share, "fair market value per share")
         v.fmv_per_share = fmv_per_share

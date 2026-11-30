@@ -161,6 +161,9 @@ class CapTableStore:
                 type VARCHAR DEFAULT '409a', created_at TIMESTAMP
             )
         """)
+        # Databases created before these columns existed.
+        self.conn.execute("ALTER TABLE valuations ADD COLUMN IF NOT EXISTS shares_valued BIGINT DEFAULT 0")
+        self.conn.execute("ALTER TABLE valuations ADD COLUMN IF NOT EXISTS equity_value DOUBLE DEFAULT 0.0")
         # Every write, in order, with what was written and by which surface. Nothing is updated or deleted here.
         self.conn.execute("""
             CREATE TABLE IF NOT EXISTS changes (
@@ -258,11 +261,14 @@ class CapTableStore:
 
     def save_valuation(self, v: Valuation):
         self.conn.execute("""
-            INSERT INTO valuations (id, company_id, date, fmv_per_share, provider, methodology, type, created_at)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT (id) DO UPDATE SET
-                company_id=?, date=?, fmv_per_share=?, provider=?, methodology=?, type=?
+            INSERT INTO valuations (id, company_id, date, fmv_per_share, provider, methodology, type, created_at,
+                                    shares_valued, equity_value)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT (id) DO UPDATE SET
+                company_id=?, date=?, fmv_per_share=?, provider=?, methodology=?, type=?, shares_valued=?, equity_value=?
         """, [v.id, v.company_id, v.date, v.fmv_per_share, v.provider, v.methodology, v.type, v.created_at or None,
-              v.company_id, v.date, v.fmv_per_share, v.provider, v.methodology, v.type])
+              v.shares_valued or 0, v.equity_value or 0.0,
+              v.company_id, v.date, v.fmv_per_share, v.provider, v.methodology, v.type, v.shares_valued or 0,
+              v.equity_value or 0.0])
         self.record_change("saved", "valuation", v.id, v.company_id, v)
 
     def save_vesting_schedule(self, vs: VestingSchedule):

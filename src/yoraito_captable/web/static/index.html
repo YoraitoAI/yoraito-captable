@@ -150,6 +150,10 @@ form.f { display: grid; grid-template-columns: repeat(auto-fill, minmax(190px, 1
 .actions { grid-column: 1 / -1; display: flex; gap: 10px; align-items: center; }
 .formerr { grid-column: 1 / -1; padding: 8px 12px; border-radius: var(--radius); background: var(--required-soft); color: var(--required); }
 details.add > summary { list-style: none; cursor: pointer; }
+dl.methods { display: grid; gap: 4px 0; margin: 0; }
+dl.methods dt { font-weight: 600; margin-top: 10px; }
+dl.methods dt:first-child { margin-top: 0; }
+dl.methods dd { margin: 0; color: var(--muted); max-width: 72ch; }
 details.add > summary::-webkit-details-marker { display: none; }
 details.add[open] > summary { margin-bottom: 14px; }
 .toast { position: fixed; right: 20px; bottom: 20px; background: var(--text); color: var(--bg); padding: 10px 14px; border-radius: var(--radius); opacity: 0; transform: translateY(6px); transition: opacity .18s, transform .18s; pointer-events: none; z-index: 10; }
@@ -367,7 +371,7 @@ const editFields = {
   "share-classes": [{ name: "name", label: "Name", required: true }, { name: "authorized_shares", label: "Authorized shares", type: "number", min: 0 }, { name: "issue_price", label: "Original issue price", type: "number", step: "any", min: 0 }, { name: "liquidation_pref", label: "Preference multiple", type: "number", step: "any", min: 0 }, { name: "conversion_ratio", label: "Conversion ratio", type: "number", step: "any", min: 0 }],
   plans: [{ name: "name", label: "Name", required: true }, { name: "authorized_shares", label: "Authorized shares", type: "number", min: 1, help: "Raise it to top up the pool; it cannot go below what is granted" }, { name: "board_approval_date", label: "Board approval date", type: "date" }],
   rounds: [{ name: "name", label: "Name", required: true }, { name: "close_date", label: "Close date", type: "date" }, { name: "price_per_share", label: "Price per share", type: "number", step: "any", min: 0 }, { name: "pre_money", label: "Pre-money valuation", type: "number", step: "any", min: 0 }],
-  valuations: [{ name: "fmv_per_share", label: "FMV per share", type: "number", step: "any", min: 0, required: true }, { name: "valuation_date", label: "Valuation date", type: "date", required: true }, { name: "provider", label: "Provider" }, { name: "methodology", label: "Method" }],
+  valuations: [{ name: "fmv_per_share", label: "FMV per share", type: "number", step: "any", min: 0, required: true }, { name: "valuation_date", label: "Valuation date", type: "date", required: true }, { name: "shares_valued", label: "Shares valued", type: "number", min: 0 }, { name: "equity_value", label: "Company equity value", type: "number", step: "any", min: 0 }, { name: "provider", label: "Provider" }, { name: "methodology", label: "Method" }],
 };
 const recordValue = (what, r, f) => what === "valuations" && f === "valuation_date" ? r.date : what === "plans" && f === "authorized_shares" ? (r.authorized ?? r.authorized_shares) : r[f];
 function rowActions(what, r, canEdit = true) {
@@ -890,21 +894,44 @@ pages.reports = async main => {
 
 pages.valuations = async (main, arg) => {
   main.innerHTML = skeleton(4);
-  const { valuations } = await lists("valuations");
+  const [{ valuations }, history, c] = await Promise.all([lists("valuations"), api(`/api/companies/${cid()}/valuations/history`), api(`/api/companies/${cid()}/captable?${q()}`)]);
+  const hist = Object.fromEntries(history.map(h => [h.id, h]));
   const sorted = [...valuations].sort((a, b) => a.date < b.date ? 1 : -1);
   const age = v => { const a = new Date(v.date + "T00:00:00"), b = new Date(state.asOf + "T00:00:00"); return (b.getFullYear() - a.getFullYear()) * 12 + b.getMonth() - a.getMonth() - (b.getDate() < a.getDate() ? 1 : 0); };
-  const rows = sorted.map((v, i) => { const m = age(v); const badge = i ? "" : m >= 12 ? '<span class="badge required">Stale</span>' : m >= 9 ? '<span class="badge attention">Due soon</span>' : '<span class="badge ok">Current</span>'; return `<tr><td>${dateText(v.date)} ${badge}</td><td class="n">${price(v.fmv_per_share)}</td><td>${esc(v.provider)}</td><td>${esc(v.methodology)}</td><td class="n">${m >= 0 ? m + " months" : "after the as-of date"}</td>${rowActions("valuations", v)}</tr>`; });
-  main.innerHTML = `<p class="lead">The latest 409A on or before a grant date sets the lowest exercise price for options. It is due after 9 months and stale after 12, or after a priced round.</p>`;
+  const rows = sorted.map((v, i) => {
+    const m = age(v), h = hist[v.id] || {};
+    const badge = i ? "" : m >= 12 ? '<span class="badge required">Stale</span>' : m >= 9 ? '<span class="badge attention">Due soon</span>' : '<span class="badge ok">Current</span>';
+    const shares = h.shares_valued ? `${n(h.shares_valued)}${h.shares_recorded ? "" : `<div class="muted" style="font-size:12px" title="Not recorded on the valuation: the cap table's fully diluted shares on its date">from the cap table</div>`}` : "";
+    const value = h.equity_value ? `${money(h.equity_value)}<div class="muted" style="font-size:12px">${price(h.equity_value_per_share)} a share</div>` : `<span class="muted">Not recorded</span>`;
+    return `<tr><td>${dateText(v.date)} ${badge}</td><td class="n">${price(v.fmv_per_share)}</td><td class="n">${shares}</td><td class="n">${value}</td><td>${h.change ? esc(h.change.explanation) : '<span class="muted">First valuation</span>'}</td><td>${esc(v.provider)}</td><td>${esc(v.methodology)}</td><td class="n">${m >= 0 ? m + " months" : "after the as-of date"}</td>${rowActions("valuations", v)}</tr>`;
+  });
+  main.innerHTML = `<p class="lead">The latest 409A on or before a grant date sets the lowest exercise price for options. It is due after 9 months and stale after 12, or after a priced round. Record the shares the report valued and the value it concluded for the whole company with each one: then a lower FMV per share can be told apart into the company being worth less and the same value spread over more shares.</p>`;
   main.append(addPanel("409A valuations", "Add valuation", [
-    { name: "fmv_per_share", label: "FMV per share", type: "number", step: "any", min: 0, required: true },
+    { name: "fmv_per_share", label: "FMV per share", type: "number", step: "any", min: 0, required: true, help: "The fair market value of one common share the report concluded" },
     { name: "valuation_date", label: "Valuation date", type: "date", required: true, value: state.asOf },
+    { name: "shares_valued", label: "Shares valued", type: "number", min: 0, value: c.total_fully_diluted || "", help: "The fully diluted shares in the report. Filled in from today's cap table; change it to the report's number" },
+    { name: "equity_value", label: "Company equity value", type: "number", step: "any", min: 0, help: "The value of all the company's equity in the report, before it is split between preferred and common" },
     { name: "provider", label: "Provider" },
-    { name: "methodology", label: "Method", placeholder: "OPM backsolve" },
+    { name: "methodology", label: "Method", type: "select", options: VALUATION_METHODS.map(([value]) => ({ value, label: value })), help: "What each method means is below" },
   ], "Add valuation", async v => { await post(`/api/companies/${cid()}/records/valuations`, v); toast("Valuation added"); location.hash = "#/valuations"; render(); }, arg === "~new" || !valuations.length));
   const p = document.createElement("section"); p.className = "panel"; p.style.marginTop = "20px";
-  p.innerHTML = table([{ label: "Date" }, { label: "FMV per share", n: 1 }, { label: "Provider" }, { label: "Method" }, { label: "Age", n: 1 }, { label: "" }], rows, "<strong>No 409A recorded</strong>Option grants need one on or before their grant date.");
+  p.innerHTML = table([{ label: "Date" }, { label: "FMV per share", n: 1 }, { label: "Shares valued", n: 1 }, { label: "Company value", n: 1 }, { label: "Change from the one before" }, { label: "Provider" }, { label: "Method" }, { label: "Age", n: 1 }, { label: "" }], rows, "<strong>No 409A recorded</strong>Option grants need one on or before their grant date.");
   main.append(p);
+  const methods = document.createElement("details"); methods.className = "panel"; methods.style.marginTop = "20px";
+  methods.innerHTML = `<summary class="body"><strong>What the valuation methods mean</strong></summary><div class="body"><dl class="methods">${VALUATION_METHODS.map(([name, text]) => `<dt>${esc(name)}</dt><dd>${esc(text)}</dd>`).join("")}</dl></div>`;
+  main.append(methods);
 };
+
+// The methods a 409A report uses, in plain words. The order is the most common for a venture-backed startup first.
+const VALUATION_METHODS = [
+  ["OPM backsolve", "Starts from the price investors just paid for preferred stock in a round. It solves for the value of the whole company that makes an option-pricing model give that price to the preferred, then reads the common share's value from the same model. Common comes out lower than preferred because preferred is paid first in a sale. Used for most startups within about a year of a priced round."],
+  ["Option pricing model (OPM)", "Treats each class of stock as a call option on the company's value, with the liquidation preferences as strike prices. Needs a company value from another method (market or income), then splits it between preferred and common."],
+  ["PWERM", "Probability-weighted expected return: values the company under a few exits (an IPO, a sale, a wind-down), weights each by how likely it is, and pays each class what it would get in each. Used when an exit is in sight."],
+  ["Hybrid (PWERM and OPM)", "PWERM for a near exit that is specific enough to model, and an OPM for everything else, weighted together."],
+  ["Market approach (comparable companies)", "Values the company from what similar companies are valued at, usually as a multiple of revenue."],
+  ["Income approach (DCF)", "Values the company from the cash it is expected to generate, discounted to today. Mostly for companies with steady revenue."],
+  ["Asset approach", "Values the company at what its assets are worth less its debts. Used for very early companies with no revenue and no recent round."],
+];
 
 pages.health = async main => {
   main.innerHTML = skeleton(5);

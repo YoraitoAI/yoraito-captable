@@ -217,6 +217,50 @@ def vesting_summary(records: CompanyRecords, as_of: date) -> dict[str, dict[str,
     return out
 
 
+def valuation_history(records: CompanyRecords) -> list[dict[str, Any]]:
+    """Each 409A, oldest first, with the shares it valued and the value per share they imply, and against the one
+    before it: how much the FMV per share moved, and how much of that is the company's value and how much the number
+    of shares. Shares not recorded on a valuation are the cap table's fully diluted shares on its date (marked)."""
+    out: list[dict[str, Any]] = []
+    previous: dict[str, Any] | None = None
+    for v in sorted(records.valuations, key=lambda v: v.date):
+        recorded = bool(v.shares_valued)
+        shares = v.shares_valued or ownership_of(records, "", v.date)["total_fully_diluted"]
+        row: dict[str, Any] = {"id": v.id, "date": v.date, "fmv_per_share": v.fmv_per_share, "provider": v.provider,
+                               "methodology": v.methodology, "shares_valued": shares, "shares_recorded": recorded,
+                               "equity_value": v.equity_value or None,
+                               "equity_value_per_share": round(v.equity_value / shares, 4) if v.equity_value and shares else None,
+                               "change": None}
+        if previous is not None:
+            change = {"fmv_percent": _pct(v.fmv_per_share, previous["fmv_per_share"]),
+                      "shares_percent": _pct(shares, previous["shares_valued"]),
+                      "equity_value_percent": _pct(v.equity_value, previous["equity_value"]) if v.equity_value and previous["equity_value"] else None}
+            change["explanation"] = _explain_change(change)
+            row["change"] = change
+        out.append(row)
+        previous = row
+    return out
+
+
+def _pct(now: float, before: float | None) -> float | None:
+    return round((now - before) / before * 100, 1) if before else None
+
+
+def _explain_change(change: dict[str, Any]) -> str:
+    def move(value: float | None, what: str) -> str:
+        if value is None:
+            return ""
+        if abs(value) < 0.05:
+            return f"{what} unchanged"
+        return f"{what} {'up' if value > 0 else 'down'} {abs(value):g}%"
+
+    head = move(change["fmv_percent"], "FMV per share")
+    parts = [p for p in (move(change["equity_value_percent"], "company value"), move(change["shares_percent"], "shares")) if p]
+    if change["equity_value_percent"] is None:
+        parts.insert(0, "company value not recorded")
+    return f"{head}: {', '.join(parts)}" if head else ", ".join(parts)
+
+
 # ---- Excel export (a plain .xlsx written with the standard library) ----------------------------------------------
 
 def _col(index: int) -> str:

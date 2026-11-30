@@ -88,3 +88,25 @@ def test_the_stakeholder_list_shows_vesting_and_the_cliff(store):
         if v["unvested"]:
             assert v["next_vest_date"] > "2026-11-30" and v["fully_vested_date"] >= v["next_vest_date"]
         assert v["cliff_date"] == "" or v["cliff_date"] > "2026-11-30"
+def test_a_valuation_change_is_split_into_company_value_and_shares(store):
+    from yoraito_captable import service
+    from yoraito_captable.views import valuation_history
+
+    company = birchway(store)
+    # A later 409A: FMV per share falls from $0.45 to $0.40. The company's value went up 5%; the shares went up 18%.
+    first = service.add_valuation(store, company, 0.45, "2026-01-15", "Carver", "OPM backsolve", 10_000_000, 4_500_000)
+    second = service.add_valuation(store, company, 0.40, "2026-09-15", "Carver", "OPM backsolve", 11_800_000, 4_725_000)
+    history = {h["id"]: h for h in valuation_history(load_company(store, company))}
+    assert history[first.id]["equity_value_per_share"] == 0.45 and history[first.id]["shares_recorded"]
+    change = history[second.id]["change"]
+    assert (change["fmv_percent"], change["equity_value_percent"], change["shares_percent"]) == (-11.1, 5.0, 18.0)
+    assert change["explanation"] == "FMV per share down 11.1%: company value up 5%, shares up 18%"
+    # Shares not recorded come from the cap table on the valuation's date, and say so.
+    third = service.add_valuation(store, company, 0.50, "2026-11-01")
+    row = {h["id"]: h for h in valuation_history(load_company(store, company))}[third.id]
+    assert not row["shares_recorded"] and row["shares_valued"] > 0 and row["equity_value"] is None
+    assert row["change"]["explanation"].startswith("FMV per share up 25%: company value not recorded, shares ")
+    # The new fields can be corrected, and refuse a negative number.
+    assert service.update_valuation(store, third.id, shares_valued=12_000_000, equity_value=6_000_000).equity_value == 6_000_000
+    with pytest.raises(service.CapTableError):
+        service.add_valuation(store, company, 0.5, "2026-11-02", shares_valued=-1)

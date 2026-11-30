@@ -190,6 +190,13 @@ def company_vesting(company_id: str, as_of_date: str = ""):
     from yoraito_captable.views import vesting_summary
     _, records = _company_records(company_id)
     return _json(vesting_summary(records, _as_of(as_of_date)))
+@app.get("/api/companies/{company_id}/valuations/history")
+def company_valuation_history(company_id: str):
+    """Every 409A, oldest first, with the shares valued, the implied value per share, and each change from the one
+    before explained as the company's value moving and the number of shares moving."""
+    from yoraito_captable.views import valuation_history
+    _, records = _company_records(company_id)
+    return _json(valuation_history(records))
 
 
 @app.get("/api/companies/{company_id}/stakeholders/{stakeholder_id}")
