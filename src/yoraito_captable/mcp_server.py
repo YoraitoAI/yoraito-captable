@@ -67,7 +67,8 @@ def _write(action):
 
 @tool(WRITE)
 def captable_create_company(name: str, incorporation_date: str = "", jurisdiction: str = "US") -> str:
-    """Create a new company in the cap table. Names are unique."""
+    """Create a new company in the cap table. Names are unique. jurisdiction is "US", the only one supported for
+    now (the compliance checks and amounts follow US rules); others are refused."""
     company = _write(lambda service, store: service.create_company(store, name, incorporation_date, jurisdiction))
     return json.dumps({"id": company.id, "name": company.name}, indent=2)
 

@@ -31,7 +31,7 @@ def main(argv=None):
     c_create = c_sub.add_parser("create", help="Create company")
     c_create.add_argument("name")
     c_create.add_argument("--date", default="")
-    c_create.add_argument("--jurisdiction", default="US")
+    c_create.add_argument("--jurisdiction", default="US", help="US (the only one supported for now)")
 
     # stakeholder
     sh = sub.add_parser("stakeholder", help="Manage stakeholders")

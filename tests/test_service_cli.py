@@ -96,3 +96,35 @@ def test_web_company_create_uses_the_same_checks(company):
     assert refused.status_code == 400 and "already exists" in refused.json()["detail"]
     assert client.post("/api/companies", data={"name": "Gamma", "incorporation_date": "2026-13-40"}).status_code == 400
     assert client.post("/api/companies", data={"name": "Gamma"}).status_code == 200
+
+
+def test_companies_are_us_only_for_now():
+    from yoraito_captable import service
+    from yoraito_captable.storage import CapTableStore
+
+    store = CapTableStore(source="test")
+    # Compliance (409A, ISO limits, Rule 701, Form 3921) and the dollar amounts are US rules, so other countries
+    # are refused with the reason, rather than created and shown US checks.
+    for i, name in enumerate(("US", "us", "USA", "United States")):
+        assert service.create_company(store, f"Acme {i}", "", name).jurisdiction == "US"
+    for other in ("IN", "India", "UK", "SG"):
+        with pytest.raises(service.CapTableError, match="Only US companies are supported for now"):
+            service.create_company(store, f"Elsewhere {other}", "", other)
+    store.close()
+
+
+def test_an_older_non_us_company_is_told_its_checks_are_us_only():
+    from fastapi.testclient import TestClient
+
+    from yoraito_captable.models import Company
+    from yoraito_captable.storage import CapTableStore
+    from yoraito_captable.web.app import app
+
+    store = CapTableStore(source="test")  # YORAITO_HOME is a temporary folder (conftest)
+    store.save_company(Company(id="old-in", name="Old India Co", jurisdiction="IN"))
+    store.close()
+    client = TestClient(app)
+    tasks = client.get("/api/companies/old-in/dashboard").json()["tasks"]
+    assert tasks[0]["code"] == "jurisdiction" and "US only" in tasks[0]["title"]
+    refused = client.post("/api/companies", data={"name": "New India Co", "jurisdiction": "IN"})
+    assert refused.status_code == 400 and "Only US companies" in refused.json()["detail"]

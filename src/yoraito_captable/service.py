@@ -164,14 +164,32 @@ def listing(store: CapTableStore, what: str, company_id: str | None = None) -> l
 
 # ---- writes ---------------------------------------------------------------------------------------------------------
 
+# The compliance checks (409A, the ISO $100,000 limit, Rule 701, Form 3921), the instruments (ISOs, NSOs) and the
+# amounts (US dollars) are US rules. Other countries come when their rules and currency are mapped, not before:
+# a company set to India would still be shown ISOs, the IRS and dollars.
+SUPPORTED_JURISDICTIONS = {"US": "United States"}
+_JURISDICTION_NAMES = {"US": "US", "USA": "US", "UNITED STATES": "US", "UNITED STATES OF AMERICA": "US"}
+UNSUPPORTED_JURISDICTION = ("Only US companies are supported for now: the compliance checks (409A, ISO limits, Rule 701, "
+                            "Form 3921) and the amounts in US dollars follow US rules.")
+
+
+def supported_jurisdiction(jurisdiction: str) -> str:
+    """The jurisdiction code for a supported country (``US``), or CapTableError."""
+    code = _JURISDICTION_NAMES.get(" ".join((jurisdiction or "US").split()).upper())
+    if code not in SUPPORTED_JURISDICTIONS:
+        raise CapTableError(f"{UNSUPPORTED_JURISDICTION} {jurisdiction!r} is not one yet.")
+    return code
+
+
 def create_company(store: CapTableStore, name: str, incorporation_date: str = "", jurisdiction: str = "US") -> Company:
     name = " ".join((name or "").split())
     if not name:
         raise CapTableError("a company needs a name")
+    jurisdiction = supported_jurisdiction(jurisdiction)
     if any(_key(row["name"]) == _key(name) for row in store.get_companies()):
         raise CapTableError(f"a company named {name!r} already exists")
     company = Company(id=new_id(), name=name, incorporation_date=_date(incorporation_date, "incorporation date", default_today=False),
-                      jurisdiction=(jurisdiction or "US").strip(), created_at=_now())
+                      jurisdiction=jurisdiction, created_at=_now())
     store.save_company(company)
     return company
 

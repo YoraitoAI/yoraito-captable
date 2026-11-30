@@ -9,7 +9,7 @@ date at the top of every page sets the date for every number on it.
 
 ## 1. Set up a company
 
-The first page asks for the company's name, incorporation date and jurisdiction. The dashboard then shows a setup
+The first page asks for the company's name, incorporation date and jurisdiction. Only US companies are supported for now: the compliance checks (409A, ISO limits, Rule 701, Form 3921) and the amounts in US dollars follow US rules. The dashboard then shows a setup
 checklist, in this order:
 
 1. **Share classes.** "Add Common and Options" covers most companies. Add a preferred class when you raise a priced
