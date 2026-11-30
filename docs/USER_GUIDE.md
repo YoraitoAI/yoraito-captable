@@ -145,6 +145,26 @@ a new grant defaults to it.
 - The page shows the price per share, the new shares, the top-up, and each holder before and after.
 - Save a scenario by name to come back to it; it is recalculated from the live cap table.
 
+**Who dilutes.** Everyone dilutes equally, in proportion to what they hold, unless their terms protect them. Set a
+holder's terms on their stakeholder page (**Terms → Edit terms**); the stakeholder list marks them **Protected**.
+
+- **Pro-rata right:** they buy their fully diluted percentage of the round at the round price, out of the round, so
+  the new investor gets that many fewer shares and puts in that much less.
+- **Anti-dilution** (broad-based or narrow-based weighted average, or full ratchet): only in a round priced below
+  what they paid for their preferred. Their preferred then converts into more common.
+- **Fixed percentage:** top-up shares keep them at that percentage, until the company has raised the amount you
+  set (empty: no limit).
+- **Lock-up date** and **where the terms come from** are shown on their page.
+
+The round shows what applied under each protected holder's name. Untick **Apply holders' terms** to see everyone
+diluted equally. Shares from anti-dilution and top-ups are issued on top of the round, so they dilute everyone else,
+the new investor included.
+
+```
+yoraito-captable terms <company_id> <stakeholder_id> --pro-rata --anti-dilution broad_weighted_average --note "Seed SPA s.4"
+yoraito-captable round-model <company_id> --investment 2000000 --pre-money 8000000 --pool 10 --no-terms
+```
+
 **Scenarios → Exit waterfall:** enter an exit value to see who gets what, today or after the round. Preferred takes its
 preference or converts, whichever pays more, and options are paid net of their exercise price.
 

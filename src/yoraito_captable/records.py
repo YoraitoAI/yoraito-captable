@@ -14,7 +14,7 @@ from typing import Any
 from .models import (
     SAFE, ConvertibleNote, EquityGrant, GrantStatus, GrantType, NoteStatus, SAFEStatus, SAFEType, ShareClass,
     ShareClassType, Stakeholder, StakeholderType, Valuation, VestingSchedule, VestingType,
-    EquityPlan, FinancingRound, StockIssuance, Transaction, TransactionKind,
+    EquityPlan, FinancingRound, HolderTerms, StockIssuance, Transaction, TransactionKind,
 )
 from .storage import CapTableStore
 
@@ -60,6 +60,7 @@ class CompanyRecords:
     rounds: list[FinancingRound] = field(default_factory=list)
     issuances: list[StockIssuance] = field(default_factory=list)
     transactions: list[Transaction] = field(default_factory=list)
+    terms: dict[str, HolderTerms] = field(default_factory=dict)   # stakeholder id -> their protection terms
 
 
 def load_company(store: CapTableStore, company_id: str) -> CompanyRecords:
@@ -79,6 +80,7 @@ def load_company(store: CapTableStore, company_id: str) -> CompanyRecords:
         rounds=[to_record(FinancingRound, row) for row in store.get_rounds(company_id)],
         issuances=[to_record(StockIssuance, row) for row in store.get_issuances(company_id)],
         transactions=[to_record(Transaction, row) for row in store.get_transactions(company_id)],
+        terms={row["stakeholder_id"]: to_record(HolderTerms, row) for row in store.get_holder_terms(company_id)},
     )
 
 

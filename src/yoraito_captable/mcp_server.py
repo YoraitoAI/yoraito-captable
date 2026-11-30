@@ -226,16 +226,33 @@ def captable_compliance(company_id: str, as_of_date: str = "") -> str:
 
 @tool(READ)
 def captable_model_round(company_id: str, investment: float, pre_money: float, pool_percent: float = 0.0,
-                         exit_value: float = 0.0, as_of_date: str = "") -> str:
+                         exit_value: float = 0.0, as_of_date: str = "", apply_terms: bool = True) -> str:
     """Model a priced round on the live cap table: the price per share (SAFEs and notes converting at their cap or
     discount, and the pool topped up to pool_percent of the post-money shares, all in the pre-money), the new shares,
-    each holder's fully diluted % before and after, and with exit_value the waterfall after the round. Nothing is saved."""
+    each holder's fully diluted % before and after, and with exit_value the waterfall after the round. Holders dilute
+    equally unless their terms protect them (pro rata, anti-dilution in a down round, a fixed percentage); each
+    holder's protection lists what applied. apply_terms=false dilutes everyone equally. Nothing is saved."""
     from yoraito_captable.rounds import model_round, waterfall
     records = _records(company_id)
-    result = model_round(records, investment, pre_money, pool_percent, as_of_date)
+    result = model_round(records, investment, pre_money, pool_percent, as_of_date, apply_terms=apply_terms)
     if exit_value:
         result["waterfall"] = waterfall(records, exit_value, as_of_date, result)
     return json.dumps(result, indent=2, default=str)
+
+
+@tool(WRITE)
+def captable_set_holder_terms(company_id: str, stakeholder_id: str, pro_rata: bool | None = None,
+                              anti_dilution: str | None = None, fixed_percentage: float | None = None,
+                              fixed_until_raised: float | None = None, lock_up_until: str | None = None,
+                              note: str | None = None) -> str:
+    """Set what protects a stakeholder from dilution; fields left out keep their value. pro_rata: may buy their
+    percentage of a new round. anti_dilution: none, broad_weighted_average, narrow_weighted_average or full_ratchet
+    (applies in a down round). fixed_percentage: kept at this % of fully diluted by top-ups, until fixed_until_raised
+    has been raised (0: no limit). lock_up_until: YYYY-MM-DD. note: where the terms come from."""
+    from dataclasses import asdict
+    terms = _write(lambda service, store: service.set_holder_terms(store, company_id, stakeholder_id, pro_rata, anti_dilution,
+                                                                   fixed_percentage, fixed_until_raised, lock_up_until, note))
+    return json.dumps({**asdict(terms), "protected": terms.protected}, indent=2, default=str)
 
 
 @tool(READ)

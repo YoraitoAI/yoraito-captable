@@ -83,6 +83,42 @@ class Company:
     created_at: str = ""
 
 
+ANTI_DILUTION = {
+    "none": "None",
+    "broad_weighted_average": "Broad-based weighted average",
+    "narrow_weighted_average": "Narrow-based weighted average",
+    "full_ratchet": "Full ratchet",
+}
+
+
+@dataclass
+class HolderTerms:
+    """What protects one stakeholder from dilution, from their investment or side-letter terms. Without terms (or all
+    defaults) a holder dilutes like everyone else, pro rata to what they hold.
+
+    * ``pro_rata``: may buy their percentage of a new round, keeping their stake (they pay the round price).
+    * ``anti_dilution``: in a down round (a round priced below what they paid for their preferred), their preferred
+      converts into more common: full ratchet, or broad- or narrow-based weighted average.
+    * ``fixed_percentage``: kept at this percentage of the fully diluted shares by top-up shares, until the company
+      has raised ``fixed_until_raised`` in all (0: no limit). Accelerator and some early deals.
+    * ``lock_up_until``: may not sell before this date (YYYY-MM-DD). Shown, not used in the calculation.
+    """
+    id: str                        # the stakeholder's id: one set of terms each
+    company_id: str
+    stakeholder_id: str
+    pro_rata: bool = False
+    anti_dilution: str = "none"
+    fixed_percentage: float = 0.0
+    fixed_until_raised: float = 0.0
+    lock_up_until: str = ""
+    note: str = ""                 # where the terms come from, e.g. "Series Seed SPA, s.4"
+    created_at: str = ""
+
+    @property
+    def protected(self) -> bool:
+        return self.pro_rata or self.anti_dilution != "none" or self.fixed_percentage > 0
+
+
 @dataclass
 class Stakeholder:
     id: str

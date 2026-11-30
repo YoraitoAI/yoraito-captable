@@ -11,6 +11,21 @@ iterates to the fixed point:
     pool top-up      = pool_percent x post-money shares - the available pool (never below 0)
 
 SAFEs and notes convert at the lower of their cap price and the round price less their discount (``ownership.convert``).
+
+Every holder dilutes equally, pro rata to what they hold, unless their terms protect them (``models.HolderTerms``,
+``apply_terms``). The round price is set as above; then, in this order:
+
+* **pro rata**: the holder buys their fully diluted percentage of the new money shares at the round price, out of
+  the round (the new investor gets that many fewer shares and puts in that much less);
+* **anti-dilution**, only when the round price is below what the holder paid for their preferred: full ratchet
+  reprices it to the round price; weighted average to CP1 x (A + B) / (A + C), where A is the fully diluted shares
+  before the round (broad-based) or the preferred outstanding (narrow-based), B the shares the new money would buy
+  at CP1 and C the shares it buys. The holder gets the extra common their preferred now converts into;
+* **fixed percentage**: top-up shares keep the holder at that percentage of the post-round fully diluted shares,
+  while the company has raised no more than ``fixed_until_raised`` (0: always).
+
+Shares from anti-dilution and top-ups are issued on top of the round, so they dilute everyone else, the new
+investor included.
 """
 
 from __future__ import annotations
@@ -20,12 +35,113 @@ from decimal import Decimal
 from typing import Any
 
 from .dilution import Shareholder, waterfall_analysis
-from .ownership import convert, dec, exit_holders
+from .models import ANTI_DILUTION, ShareClassType
+from .ownership import convert, dec, exit_holders, positions
 from .records import CompanyRecords, ownership_of
 
 
+def _preferred_held(records: CompanyRecords, as_of: str) -> dict[str, tuple[int, Decimal]]:
+    """Each stakeholder's preferred shares on ``as_of`` and the average price they paid for them."""
+    classes = {c.id: c for c in records.share_classes}
+    _, holdings = positions(records.grants, records.issuances, records.transactions, date.fromisoformat(as_of))
+    out: dict[str, tuple[int, Decimal]] = {}
+    for issuance in records.issuances:
+        cls = classes.get(issuance.share_class_id)
+        if cls is None or cls.type != ShareClassType.PREFERRED:
+            continue
+        paid = dec(issuance.price_per_share or cls.issue_price or 0)
+        for stakeholder_id, quantity in holdings.get(issuance.id, {}).items():
+            if quantity > 0 and paid > 0:
+                shares, cost = out.get(stakeholder_id, (0, Decimal(0)))
+                out[stakeholder_id] = (shares + quantity, cost + paid * quantity)
+    return {sid: (shares, cost / shares) for sid, (shares, cost) in out.items() if shares}
+
+
+def _apply_terms(records: CompanyRecords, rows: list[dict], *, price: Decimal, investment: float, new_money: int,
+                 post: int, existing: int, raised_before: float, as_of: str) -> tuple[list[dict], dict[str, int], int]:
+    """Pro rata, anti-dilution and fixed percentages on the equal-dilution result. Returns the holder rows with
+    ``protection`` notes, the shares each kind added or moved, and the post-round total."""
+    added = {"pro_rata": 0, "anti_dilution": 0, "top_up": 0}
+    terms = {sid: t for sid, t in records.terms.items() if t.protected}
+    if not terms:
+        return rows, added, post
+    by_id = {row["id"]: row for row in rows}
+    pre_round = sum(row["shares_after"] for row in rows)  # holders, pool and conversions before the new money
+    # Pro rata: their percentage before the new money, of the new money shares, bought at the round price.
+    for sid, t in terms.items():
+        row = by_id.get(sid)
+        if row is None or not t.pro_rata:
+            continue
+        buys = int(dec(row["shares_after"]) / dec(pre_round) * new_money) if pre_round else 0
+        if buys:
+            row["shares_after"] += buys
+            row["pro_rata_shares"] = buys
+            row["invests"] = float(round(buys * price, 2))
+            row["protection"].append(f"Pro rata: buys {buys:,} shares of the round for ${row['invests']:,.2f}")
+            added["pro_rata"] += buys
+    # Anti-dilution: only in a down round for that holder.
+    preferred = _preferred_held(records, as_of)
+    preferred_outstanding = sum(shares for shares, _ in preferred.values())
+    for sid, t in terms.items():
+        row = by_id.get(sid)
+        if row is None or t.anti_dilution == "none":
+            continue
+        held, paid = preferred.get(sid, (0, Decimal(0)))
+        if not held:
+            row["protection"].append(f"{ANTI_DILUTION[t.anti_dilution]} anti-dilution: holds no preferred, so nothing to adjust")
+            continue
+        if price >= paid:
+            row["protection"].append(f"{ANTI_DILUTION[t.anti_dilution]} anti-dilution: not a down round for them "
+                                     f"(round ${price:.4f} a share, they paid ${paid:.4f})")
+            continue
+        if t.anti_dilution == "full_ratchet":
+            adjusted = price
+        else:
+            a = dec(existing if t.anti_dilution == "broad_weighted_average" else preferred_outstanding)
+            b = dec(investment) / paid
+            adjusted = paid * (a + b) / (a + dec(new_money))
+        extra = int(dec(held) * paid / adjusted) - held
+        if extra > 0:
+            row["shares_after"] += extra
+            row["anti_dilution_shares"] = extra
+            post += extra
+            added["anti_dilution"] += extra
+            row["protection"].append(f"{ANTI_DILUTION[t.anti_dilution]} anti-dilution: conversion price ${paid:.4f} to "
+                                     f"${adjusted:.4f}, {extra:,} more shares")
+    # Fixed percentages, solved together: each protected holder at their percentage of the final total.
+    fixed = {sid: t for sid, t in terms.items() if t.fixed_percentage > 0 and sid in by_id}
+    for sid, t in fixed.items():
+        if t.fixed_until_raised and raised_before + investment > t.fixed_until_raised:
+            by_id[sid]["protection"].append(f"Fixed {t.fixed_percentage:g}%: ended, the company will have raised more than "
+                                            f"${t.fixed_until_raised:,.0f}")
+    active = {sid: t for sid, t in fixed.items() if not (t.fixed_until_raised and raised_before + investment > t.fixed_until_raised)}
+    for _ in range(len(active) + 1):
+        below = {sid: t for sid, t in active.items()
+                 if by_id[sid]["shares_after"] < dec(t.fixed_percentage) / 100 * post}
+        if not below:
+            break
+        share = sum(dec(t.fixed_percentage) / 100 for t in below.values())
+        if share >= 1:
+            raise ValueError("the fixed percentages add up to 100% or more")
+        others = post - sum(by_id[sid]["shares_after"] for sid in below)
+        total = int(dec(others) / (1 - share)) + 1
+        for sid, t in below.items():
+            top_up = int(dec(t.fixed_percentage) / 100 * total) + 1 - by_id[sid]["shares_after"]
+            if top_up > 0:
+                by_id[sid]["shares_after"] += top_up
+                by_id[sid]["top_up_shares"] = by_id[sid].get("top_up_shares", 0) + top_up
+                post += top_up
+                added["top_up"] += top_up
+    for sid, t in active.items():
+        if by_id[sid].get("top_up_shares"):
+            by_id[sid]["protection"].append(f"Fixed {t.fixed_percentage:g}%: {by_id[sid]['top_up_shares']:,} top-up shares")
+        elif t.fixed_percentage:
+            by_id[sid]["protection"].append(f"Fixed {t.fixed_percentage:g}%: already at or above it")
+    return rows, added, post
+
+
 def model_round(records: CompanyRecords, investment: float, pre_money: float, pool_percent: float = 0.0,
-                as_of: str = "", investor: str = "New investor") -> dict[str, Any]:
+                as_of: str = "", investor: str = "New investor", apply_terms: bool = True) -> dict[str, Any]:
     if investment <= 0 or pre_money <= 0:
         raise ValueError("investment and pre-money valuation must be more than zero")
     if not 0 <= pool_percent < 100:
@@ -65,20 +181,33 @@ def model_round(records: CompanyRecords, investment: float, pre_money: float, po
     for row in today["stakeholders"]:
         before = row["shares"]
         after = before - row["as_converted"] + conversion_by_holder.get(row["id"], 0)
+        terms = records.terms.get(row["id"])
         rows.append({"id": row["id"], "name": row["name"], "type": row["type"], "shares_today": before,
                      "percentage_today": row["percentage"], "shares_after": after,
-                     "percentage_after": round(after / post * 100, 2), "converted": conversion_by_holder.get(row["id"], 0)})
+                     "converted": conversion_by_holder.get(row["id"], 0), "protection": [],
+                     "protected": bool(terms and terms.protected and apply_terms)})
     rows.append({"id": "pool", "name": "Option pool (available)", "type": "pool", "shares_today": available,
                  "percentage_today": round(available / (today["total_fully_diluted"] + available) * 100, 2) if available else 0.0,
-                 "shares_after": available + top_up, "percentage_after": round((available + top_up) / post * 100, 2), "converted": 0})
+                 "shares_after": available + top_up, "converted": 0, "protection": [], "protected": False})
+    added = {"pro_rata": 0, "anti_dilution": 0, "top_up": 0}
+    if apply_terms:
+        raised_before = sum(row["raised"] for row in today["classes"])
+        rows, added, post = _apply_terms(records, rows, price=price, investment=investment, new_money=new_money, post=post,
+                                         existing=existing, raised_before=raised_before, as_of=as_of)
+    investor_shares = new_money - added["pro_rata"]
     rows.append({"id": "investor", "name": investor, "type": "investor", "shares_today": 0, "percentage_today": 0.0,
-                 "shares_after": new_money, "percentage_after": round(new_money / post * 100, 2), "converted": 0})
+                 "shares_after": investor_shares, "converted": 0, "protection": [], "protected": False,
+                 "invests": float(round(investment - sum(r.get("invests", 0) for r in rows), 2))})
+    for row in rows:
+        row["percentage_after"] = round(row["shares_after"] / post * 100, 2)
     rows.sort(key=lambda r: -r["shares_after"])
     return {
         "as_of_date": as_of, "investment": investment, "pre_money": pre_money, "post_money": pre_money + investment,
         "pool_percent": pool_percent, "price_per_share": float(round(price, 6)), "new_money_shares": new_money,
         "pool_top_up": top_up, "pool_after": available + top_up, "pre_money_shares": pre_shares, "post_money_shares": post,
         "fully_diluted_today": today["total_fully_diluted"],
+        "terms_applied": apply_terms, "new_investor_shares": investor_shares,
+        "pro_rata_shares": added["pro_rata"], "anti_dilution_shares": added["anti_dilution"], "top_up_shares": added["top_up"],
         "conversions": [{"kind": e["kind"], "id": e["id"], "investor": names.get(e["investor_id"], e["investor_id"]),
                          "amount": e["amount"], "conversion_price": e.get("conversion_price"), "shares": e["shares"]} for e in converted],
         "holders": rows,
@@ -101,7 +230,18 @@ def waterfall(records: CompanyRecords, exit_value: float, as_of: str = "", round
             if entry["shares"]:
                 holders.append(Shareholder(f"{entry['investor']} ({entry['kind'].upper()})", entry["shares"], "preferred",
                                            preference=entry["amount"]))
-        holders.append(Shareholder("New investor", round_model["new_money_shares"], "preferred", preference=round_model["investment"]))
+        investor = next((h for h in round_model["holders"] if h["id"] == "investor"), None)
+        holders.append(Shareholder("New investor", round_model.get("new_investor_shares", round_model["new_money_shares"]),
+                                   "preferred", preference=investor["invests"] if investor and "invests" in investor
+                                   else round_model["investment"]))
+        # What holders' terms added in the round: pro-rata purchases are preferred bought at the round price; the
+        # extra shares from anti-dilution and top-ups carry no preference of their own.
+        for row in round_model["holders"]:
+            if row.get("pro_rata_shares"):
+                holders.append(Shareholder(f"{row['name']} (pro rata)", row["pro_rata_shares"], "preferred", preference=row["invests"]))
+            extra = row.get("anti_dilution_shares", 0) + row.get("top_up_shares", 0)
+            if extra:
+                holders.append(Shareholder(f"{row['name']} (protection)", extra, "common"))
     result = waterfall_analysis(exit_value, holders)
     for row in result["distribution"]:
         row["per_share"] = round(row["proceeds"] / row["shares"], 4) if row["shares"] else 0.0
