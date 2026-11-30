@@ -69,3 +69,22 @@ def test_the_ocf_package_previews_clean_in_a_new_company(store):
 def test_the_signed_documents_are_pdfs():
     for name in ("Board consent - November 2026 grants.pdf", "Signed option agreement - Ana Ruiz.pdf"):
         assert (EXAMPLES / name).read_bytes().startswith(b"%PDF-")
+
+
+def test_the_stakeholder_list_shows_vesting_and_the_cliff(store):
+    from datetime import date
+
+    from yoraito_captable.views import vesting_summary
+
+    company = birchway(store)
+    records = load_company(store, company)
+    summary = vesting_summary(records, date(2026, 11, 30))
+    names = {s.id: s.name for s in records.stakeholders}
+    by_name = {names[sid]: v for sid, v in summary.items()}
+    # Only holders with active grants have vesting; stock issued outright (the founders' common) has none.
+    assert by_name and all(v["schedules"] for v in by_name.values())
+    for v in by_name.values():
+        assert v["vested"] + v["unvested"] > 0
+        if v["unvested"]:
+            assert v["next_vest_date"] > "2026-11-30" and v["fully_vested_date"] >= v["next_vest_date"]
+        assert v["cliff_date"] == "" or v["cliff_date"] > "2026-11-30"
