@@ -999,7 +999,7 @@ function createCompanyForm() {
   return form([
     { name: "name", label: "Company name", required: true },
     { name: "incorporation_date", label: "Incorporation date", type: "date" },
-    { name: "jurisdiction", label: "Jurisdiction", type: "select", required: true, value: "US", options: [["US", "United States"], ["UK", "United Kingdom"], ["IN", "India"], ["SG", "Singapore"], ["DE", "Germany"]].map(([value, label]) => ({ value, label })) },
+    { name: "jurisdiction", label: "Jurisdiction", type: "select", required: true, value: "US", options: [{ value: "US", label: "United States" }], help: "US only for now: the compliance checks (409A, ISO limits, Rule 701) and US dollar amounts follow US rules" },
   ], "Create company", async v => {
     const body = new URLSearchParams(v);
     const created = await api("/api/companies", { method: "POST", body });

@@ -116,6 +116,11 @@ def _as_of(value: str):
         raise HTTPException(status_code=400, detail=f"as-of date {value!r} is not a date; write dates as YYYY-MM-DD") from None
 
 
+def service_jurisdictions() -> dict[str, str]:
+    from yoraito_captable.service import SUPPORTED_JURISDICTIONS
+    return SUPPORTED_JURISDICTIONS
+
+
 def _company_records(company_id: str):
     from yoraito_captable import service
     from yoraito_captable.records import load_company
@@ -140,6 +145,10 @@ def company_dashboard(company_id: str, as_of_date: str = ""):
     from yoraito_captable.views import dashboard
     company, records = _company_records(company_id)
     board = dashboard(records, company_id, _as_of(as_of_date))
+    if (company.jurisdiction or "US").upper() not in service_jurisdictions():
+        # A company made before the app was US only: its checks and amounts are still the US ones.
+        board["tasks"].insert(0, {"code": "jurisdiction", "level": "attention", "count": None, "action": "Read", "href": "#/compliance",
+                                  "title": f"This company is set to {company.jurisdiction}; checks and amounts here are US only"})
     store = CapTableStore(source="web")
     try:
         open_drafts = [d for d in drafts.list_drafts(store, company_id) if d.status == "in_progress" and d.rows]
