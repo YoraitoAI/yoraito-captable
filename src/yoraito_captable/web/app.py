@@ -183,6 +183,24 @@ def company_health(company_id: str, as_of_date: str = ""):
     return _json(findings(records, _as_of(as_of_date)))
 
 
+@app.get("/api/companies/{company_id}/terms")
+def company_terms(company_id: str):
+    """Every stakeholder's protection terms (pro rata, anti-dilution, fixed percentage, lock-up), keyed by stakeholder
+    id. A stakeholder with none dilutes equally."""
+    from dataclasses import asdict
+    _, records = _company_records(company_id)
+    return _json({sid: {**asdict(t), "protected": t.protected} for sid, t in records.terms.items()})
+
+
+@app.post("/api/companies/{company_id}/stakeholders/{stakeholder_id}/terms")
+def company_set_terms(company_id: str, stakeholder_id: str, body: dict):
+    """Set a stakeholder's protection terms; fields left out keep their value."""
+    from dataclasses import asdict
+    from yoraito_captable import service
+    terms = _call(service.set_holder_terms, body, company_id=company_id, stakeholder_id=stakeholder_id)
+    return _json({**asdict(terms), "protected": terms.protected})
+
+
 @app.get("/api/companies/{company_id}/stakeholders/{stakeholder_id}")
 def company_stakeholder(company_id: str, stakeholder_id: str, as_of_date: str = ""):
     """One stakeholder: holdings, grants with vesting and cost to exercise, issued stock, transactions."""
@@ -508,7 +526,7 @@ def company_round_model(company_id: str, body: dict):
         raise HTTPException(status_code=400, detail="investment is required")
     as_of = _as_of(body.get("as_of_date", "")).isoformat()
     try:
-        result = model_round(records, as_of=as_of, **inputs)
+        result = model_round(records, as_of=as_of, apply_terms=body.get("apply_terms", True) is not False, **inputs)
         if body.get("exit_value"):
             result["waterfall"] = waterfall(records, float(body["exit_value"]), as_of, result)
     except ValueError as error:
@@ -524,7 +542,8 @@ def company_waterfall(company_id: str, body: dict):
     as_of = _as_of(body.get("as_of_date", "")).isoformat()
     inputs = _round_inputs(body)
     try:
-        model = model_round(records, as_of=as_of, **inputs) if inputs else None
+        model = model_round(records, as_of=as_of, apply_terms=body.get("apply_terms", True) is not False,
+                            **inputs) if inputs else None
         return _json(waterfall(records, float(body.get("exit_value") or 0), as_of, model))
     except ValueError as error:
         raise HTTPException(status_code=400, detail=str(error)) from None

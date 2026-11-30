@@ -479,9 +479,9 @@ pages.captable = async main => {
 
 pages.stakeholders = async (main, arg) => {
   main.innerHTML = skeleton(5);
-  const [{ stakeholders }, c] = await Promise.all([lists("stakeholders"), api(`/api/companies/${cid()}/captable?${q()}`)]);
+  const [{ stakeholders }, c, terms] = await Promise.all([lists("stakeholders"), api(`/api/companies/${cid()}/captable?${q()}`), api(`/api/companies/${cid()}/terms`)]);
   const byId = Object.fromEntries(c.stakeholders.map(r => [r.id, r]));
-  const rows = stakeholders.map(s => `<tr class="link" data-href="#/stakeholders/${encodeURIComponent(s.id)}"><td>${esc(s.name)}</td><td>${esc(s.type)}</td><td>${esc(s.email)}</td><td class="n">${n(byId[s.id]?.shares ?? 0)}</td><td class="n">${pct(byId[s.id]?.percentage ?? 0)}</td><td class="mono">${esc(s.id)}</td></tr>`);
+  const rows = stakeholders.map(s => `<tr class="link" data-href="#/stakeholders/${encodeURIComponent(s.id)}"><td>${esc(s.name)}${terms[s.id] && terms[s.id].protected ? ` <span class="badge neutral" title="${esc(termsText(terms[s.id]).join("; "))}">Protected</span>` : ""}</td><td>${esc(s.type)}</td><td>${esc(s.email)}</td><td class="n">${n(byId[s.id]?.shares ?? 0)}</td><td class="n">${pct(byId[s.id]?.percentage ?? 0)}</td><td class="mono">${esc(s.id)}</td></tr>`);
   main.innerHTML = "";
   main.append(addPanel("People and funds who hold equity", "Add stakeholder", [
     { name: "name", label: "Name", required: true },
@@ -518,6 +518,7 @@ pages.stakeholder = async (main, id) => {
   main.innerHTML = `<div class="row spread"><p class="lead" style="margin:0">${esc(cap(d.stakeholder.type))}${d.stakeholder.email ? ", " + esc(d.stakeholder.email) : ""}. <a href="#/stakeholders">All stakeholders</a></p><div class="row"><button class="btn" type="button" data-edit="stakeholders:${esc(id)}">Edit</button><button class="btn" type="button" data-del="stakeholders:${esc(id)}">Delete</button><a class="btn" target="_blank" rel="noopener" href="/api/companies/${cid()}/stakeholders/${encodeURIComponent(id)}/statement.html?${q()}">Equity statement</a><button class="btn" type="button" data-ask="${esc(`Summarise ${d.stakeholder.name}'s equity: what they hold, what has vested, what vests next and the cost to exercise.`)}">Ask about ${esc(d.stakeholder.name.split(" ")[0])}</button></div></div>
     <div class="totals"><div><span>Fully diluted</span><strong>${n(r.shares || 0)}</strong></div><div><span>Of the company</span><strong>${pct(r.percentage || 0)}</strong></div><div><span>Outstanding</span><strong>${n(r.issued || 0)}</strong></div><div><span>Vested</span><strong>${n(r.vested || 0)}</strong></div>${d.fmv_per_share ? `<div><span>409A FMV</span><strong>${price(d.fmv_per_share)}</strong></div>` : ""}</div>
     <div class="stack">
+    ${termsPanel(d.terms, id)}
     <section class="panel"><header><h2>Grants</h2></header>${table([{ label: "Grant" }, { label: "Granted" }, { label: "Quantity", n: 1 }, { label: "Vested", n: 1 }, { label: "Unvested", n: 1 }, { label: "Exercised", n: 1 }, { label: "Exercise price", n: 1 }, { label: "Cost to exercise", n: 1, title: "Vested, unexercised options x exercise price" }, { label: "Spread at FMV", n: 1, title: "(FMV - exercise price) x exercisable options" }, { label: "Board approval" }, { label: "Accepted" }], grants, "No grants.")}
       ${d.grants.filter(g => g.vesting_months).map(g => `<div class="body"><div class="muted" style="font-size:12px">${esc(g.type.toUpperCase())} ${esc(g.id)}: ${g.cliff_months}-month cliff, ${g.vesting_months} months in all</div>${vestingChart(g)}</div>`).join("")}</section>
     ${stock.length ? `<section class="panel"><header><h2>Stock</h2></header>${table([{ label: "Class" }, { label: "Certificate" }, { label: "Issued" }, { label: "Quantity", n: 1 }, { label: "Held now", n: 1 }, { label: "Price paid", n: 1 }], stock, "")}</section>` : ""}
@@ -525,7 +526,47 @@ pages.stakeholder = async (main, id) => {
     </div>`;
   main.querySelectorAll("[data-act]").forEach(b => b.onclick = () => transactionDialog(b.dataset.act, b.dataset.id, b.dataset.max));
   main.querySelectorAll("[data-approve]").forEach(b => b.onclick = () => approvalDialog(b.dataset.approve));
+  const termsButton = $("#edit-terms", main);
+  if (termsButton) termsButton.onclick = () => termsDialog(id, d.stakeholder.name, d.terms);
 };
+
+const ANTI_DILUTION = [["none", "None"], ["broad_weighted_average", "Broad-based weighted average"], ["narrow_weighted_average", "Narrow-based weighted average"], ["full_ratchet", "Full ratchet"]];
+function termsText(t) {
+  if (!t) return [];
+  const out = [];
+  if (t.pro_rata) out.push("Pro rata: may buy their percentage of a new round");
+  if (t.anti_dilution && t.anti_dilution !== "none") out.push(`Anti-dilution: ${(ANTI_DILUTION.find(a => a[0] === t.anti_dilution) || [, t.anti_dilution])[1]}, in a down round`);
+  if (t.fixed_percentage) out.push(`Kept at ${t.fixed_percentage}% of fully diluted${t.fixed_until_raised ? ` until ${money(t.fixed_until_raised)} has been raised` : ""}`);
+  if (t.lock_up_until) out.push(`Lock-up until ${dateText(t.lock_up_until)}`);
+  return out;
+}
+function termsPanel(t, id) {
+  const lines = termsText(t);
+  const body = lines.length ? `<ul style="margin:0;padding-left:18px">${lines.map(l => `<li>${esc(l)}</li>`).join("")}</ul>${t.note ? `<div class="muted" style="font-size:12px;margin-top:6px">From: ${esc(t.note)}</div>` : ""}`
+    : `<span class="muted">No protection: dilutes equally with everyone else in a new round.</span>`;
+  return `<section class="panel"><header><h2>Terms</h2><button class="btn small" type="button" id="edit-terms">Edit terms</button></header><div class="body">${body}</div></section>`;
+}
+function termsDialog(id, name, t) {
+  t = t || {};
+  const dlg = document.createElement("dialog");
+  dlg.className = "panel"; dlg.style.cssText = "padding:0;max-width:640px;width:calc(100% - 32px);color:var(--text);background:var(--surface)";
+  dlg.innerHTML = `<header><h2>Terms for ${esc(name)}</h2><button class="btn small" type="button" data-close>Close</button></header><div class="body"><p class="muted" style="margin-top:0">Holders dilute equally unless their terms protect them. Scenarios apply these.</p></div>`;
+  dlg.lastElementChild.append(form([
+    { name: "pro_rata", label: "Pro-rata right", type: "select", required: true, value: t.pro_rata ? "true" : "false", options: [{ value: "false", label: "No" }, { value: "true", label: "Yes: may buy their percentage of a new round" }] },
+    { name: "anti_dilution", label: "Anti-dilution", type: "select", required: true, value: t.anti_dilution || "none", options: ANTI_DILUTION.map(([value, label]) => ({ value, label })), help: "Applies to their preferred, in a round priced below what they paid" },
+    { name: "fixed_percentage", label: "Fixed percentage", type: "number", step: "any", min: 0, value: t.fixed_percentage || "", help: "Kept at this % of fully diluted by top-up shares; leave empty for none" },
+    { name: "fixed_until_raised", label: "Until the company has raised", type: "number", step: "any", min: 0, value: t.fixed_until_raised || "", help: "The fixed percentage ends after this much in all; leave empty for no limit" },
+    { name: "lock_up_until", label: "Lock-up until", type: "date", value: t.lock_up_until || "" },
+    { name: "note", label: "Where the terms come from", value: t.note || "", placeholder: "Seed SPA, section 4" },
+  ], "Save terms", async v => {
+    const body = { pro_rata: v.pro_rata === "true", anti_dilution: v.anti_dilution, fixed_percentage: v.fixed_percentage ?? 0,
+                   fixed_until_raised: v.fixed_until_raised ?? 0, lock_up_until: v.lock_up_until ?? "", note: v.note ?? "" };
+    await post(`/api/companies/${cid()}/stakeholders/${encodeURIComponent(id)}/terms`, body); dlg.close(); toast("Terms saved"); render();
+  }));
+  dlg.querySelector("[data-close]").onclick = () => dlg.close();
+  dlg.addEventListener("close", () => dlg.remove());
+  document.body.append(dlg); dlg.showModal();
+}
 
 function approvalDialog(grantId) {
   const dlg = document.createElement("dialog");
@@ -824,23 +865,28 @@ pages.scenarios = async (main, tab = "round") => {
     { name: "exit_value", label: "Exit value", type: "number", step: "any", min: 0, value: params.exit_value, required: tab === "exit" },
   ];
   const fields = tab === "round" ? roundFields : [roundFields[3], roundFields[0], roundFields[1], roundFields[2]];
-  const extra = '<input id="scname" placeholder="Name to save as" aria-label="Scenario name" style="padding:7px 8px;border:1px solid var(--line-strong);border-radius:var(--radius);background:var(--surface)"><button class="btn" type="button" id="scsave">Save</button>';
+  if (state.applyTerms === undefined) state.applyTerms = true;
+  const extra = `<label class="row muted" style="gap:6px" title="Holders dilute equally unless their terms protect them (set on each stakeholder's page)"><input type="checkbox" id="applyterms" ${state.applyTerms ? "checked" : ""}> Apply holders' terms</label>` + '<input id="scname" placeholder="Name to save as" aria-label="Scenario name" style="padding:7px 8px;border:1px solid var(--line-strong);border-radius:var(--radius);background:var(--surface)"><button class="btn" type="button" id="scsave">Save</button>';
   const f = form(fields, tab === "round" ? "Model the round" : "Work out the payouts", async v => {
     state.scenario = { ...params, ...v };
-    if (tab === "round") showRound(await post(`/api/companies/${cid()}/round-model`, { ...v, as_of_date: state.asOf }));
-    else showExit(await post(`/api/companies/${cid()}/waterfall`, { ...v, as_of_date: state.asOf }), v);
+    if (tab === "round") showRound(await post(`/api/companies/${cid()}/round-model`, { ...v, as_of_date: state.asOf, apply_terms: state.applyTerms }));
+    else showExit(await post(`/api/companies/${cid()}/waterfall`, { ...v, as_of_date: state.asOf, apply_terms: state.applyTerms }), v);
   }, extra);
   $("#scform", main).append(f);
+  $("#applyterms", main).onchange = e => { state.applyTerms = e.target.checked; f.requestSubmit(); };
   $("#scsave", main).onclick = async () => {
     const name = $("#scname").value.trim(); if (!name) { toast("Give the scenario a name"); return; }
     const v = Object.fromEntries(fields.map(x => [x.name, Number(f.elements[x.name].value || 0)]));
     try { await post(`/api/companies/${cid()}/scenarios`, { name, ...v }); toast("Scenario saved"); state.scenario = v; render(); } catch (e) { toast(e.message); }
   };
   const showRound = r => {
-    const rows = r.holders.map(h => `<tr${h.type === "investor" || h.type === "pool" ? ' class="sub"' : ""}><td>${esc(h.name)}</td><td class="n">${n(h.shares_today)}</td><td class="n">${pct(h.percentage_today)}</td><td class="n">${n(h.shares_after)}</td><td class="n">${pct(h.percentage_after)}</td><td class="n">${h.shares_today ? (h.percentage_after - h.percentage_today).toFixed(2) + " pts" : ""}</td></tr>`);
+    const rows = r.holders.map(h => `<tr${h.type === "investor" || h.type === "pool" ? ' class="sub"' : ""}><td>${esc(h.name)}${h.protection && h.protection.length ? `<div class="muted" style="font-size:12px">${h.protection.map(esc).join("<br>")}</div>` : ""}</td><td class="n">${n(h.shares_today)}</td><td class="n">${pct(h.percentage_today)}</td><td class="n">${n(h.shares_after)}</td><td class="n">${pct(h.percentage_after)}</td><td class="n">${h.shares_today ? (h.percentage_after - h.percentage_today).toFixed(2) + " pts" : ""}</td></tr>`);
+    const protectedCount = r.holders.filter(h => h.protected).length;
+    const termsLine = !r.terms_applied ? "Everyone dilutes equally: holders' terms are not applied." : protectedCount ? `Everyone dilutes equally except ${protectedCount} holder${protectedCount === 1 ? "" : "s"} with protection terms; what applied is under each name.` : "Everyone dilutes equally: no holder has protection terms (set them on a stakeholder's page).";
     const conv = r.conversions.map(c => `<tr><td>${esc(c.kind.toUpperCase())} ${esc(c.investor)}</td><td class="n">${money(c.amount)}</td><td class="n">${c.conversion_price ? price(c.conversion_price) : ""}</td><td class="n">${n(c.shares)}</td></tr>`);
     const explain = `Explain what raising ${money(r.investment)} at a ${money(r.pre_money)} pre-money with a ${r.pool_percent || 0}% pool does to the founders, the investors and the SAFE and note holders.`;
     $("#scout").innerHTML = `<div class="row" style="margin-bottom:12px"><button class="btn" type="button" data-ask="${esc(explain)}">Ask AI to explain this round</button></div><div class="totals"><div><span>Price per share</span><strong>${price(r.price_per_share)}</strong></div><div><span>Post-money</span><strong>${money(r.post_money)}</strong></div><div><span>New money shares</span><strong>${n(r.new_money_shares)}</strong></div><div><span>Pool top-up</span><strong>${n(r.pool_top_up)}</strong></div><div><span>Post-money shares</span><strong>${n(r.post_money_shares)}</strong></div></div>
+      <p class="muted">${esc(termsLine)}</p>
       <div class="stack"><section class="panel"><header><h2>Today and after the round</h2><span class="muted">Fully diluted</span></header>${table([{ label: "Holder" }, { label: "Today", n: 1 }, { label: "%", n: 1 }, { label: "After", n: 1 }, { label: "%", n: 1 }, { label: "Change", n: 1 }], rows, "")}</section>
       ${conv.length ? `<section class="panel"><header><h2>SAFEs and notes converting</h2></header>${table([{ label: "Security" }, { label: "Amount", n: 1 }, { label: "Price", n: 1 }, { label: "Shares", n: 1 }], conv, "")}</section>` : ""}</div>`;
   };

@@ -116,6 +116,15 @@ class CapTableStore:
         for column in ("accepted_date", "board_consent_document", "agreement_document"):
             self.conn.execute(f"ALTER TABLE equity_grants ADD COLUMN IF NOT EXISTS {column} VARCHAR DEFAULT ''")
         self.conn.execute("ALTER TABLE share_classes ADD COLUMN IF NOT EXISTS authorized_shares BIGINT DEFAULT 0")
+        # Each stakeholder's protection from dilution (models.HolderTerms); one row per stakeholder.
+        self.conn.execute("""
+            CREATE TABLE IF NOT EXISTS holder_terms (
+                id VARCHAR PRIMARY KEY, company_id VARCHAR NOT NULL, stakeholder_id VARCHAR NOT NULL,
+                pro_rata BOOLEAN DEFAULT FALSE, anti_dilution VARCHAR DEFAULT 'none',
+                fixed_percentage DOUBLE DEFAULT 0.0, fixed_until_raised DOUBLE DEFAULT 0.0,
+                lock_up_until VARCHAR DEFAULT '', note VARCHAR DEFAULT '', created_at TIMESTAMP
+            )
+        """)
         # Grants being prepared (drafts.py): nothing here is on the cap table until the draft is issued.
         self.conn.execute("""
             CREATE TABLE IF NOT EXISTS draft_sets (
@@ -305,6 +314,12 @@ class CapTableStore:
                 name=excluded.name, description=excluded.description, parameters=excluded.parameters, results=excluded.results
         """, [sc.id, sc.company_id, sc.name, sc.description, json.dumps(sc.parameters), json.dumps(sc.results), sc.created_at or None])
         self.record_change("saved", "scenario", sc.id, sc.company_id, sc)
+
+    def save_holder_terms(self, terms):
+        self._insert("holder_terms", terms, "holder_terms")
+
+    def get_holder_terms(self, company_id: str = None):
+        return self._rows("holder_terms", company_id)
 
     def save_plan(self, plan: EquityPlan):
         self._insert("equity_plans", plan, "plan")

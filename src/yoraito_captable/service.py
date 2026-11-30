@@ -688,6 +688,38 @@ def _used_by(store: CapTableStore, what: str, record) -> str | None:
     return None
 
 
+def set_holder_terms(store: CapTableStore, company_id: str, stakeholder_id: str, pro_rata: bool | None = None,
+                     anti_dilution: str | None = None, fixed_percentage: float | None = None,
+                     fixed_until_raised: float | None = None, lock_up_until: str | None = None, note: str | None = None):
+    """Set what protects a stakeholder from dilution (see models.HolderTerms). Fields left out keep their value."""
+    from .models import ANTI_DILUTION, HolderTerms
+    person = get_record(store, "stakeholders", stakeholder_id, company_id)
+    current = next((row for row in store.get_holder_terms(person.company_id) if row["stakeholder_id"] == person.id), None)
+    from .records import to_record
+    terms = to_record(HolderTerms, current) if current else HolderTerms(id=person.id, company_id=person.company_id,
+                                                                          stakeholder_id=person.id, created_at=_now())
+    if pro_rata is not None:
+        terms.pro_rata = pro_rata if isinstance(pro_rata, bool) else str(pro_rata).strip().lower() in ("1", "true", "yes", "on")
+    if anti_dilution is not None:
+        key = (anti_dilution or "none").strip().lower().replace("-", "_").replace(" ", "_")
+        if key not in ANTI_DILUTION:
+            raise CapTableError(f"anti-dilution is one of {', '.join(ANTI_DILUTION)}, not {anti_dilution!r}")
+        terms.anti_dilution = key
+    if fixed_percentage is not None:
+        if fixed_percentage < 0 or fixed_percentage >= 100:
+            raise CapTableError(f"the fixed percentage is from 0 to under 100, not {fixed_percentage!r}")
+        terms.fixed_percentage = float(fixed_percentage)
+    if fixed_until_raised is not None:
+        _positive(fixed_until_raised, "raised before the fixed percentage ends", allow_zero=True)
+        terms.fixed_until_raised = float(fixed_until_raised)
+    if lock_up_until is not None:
+        terms.lock_up_until = _date(lock_up_until, "lock-up date", default_today=False) if lock_up_until.strip() else ""
+    if note is not None:
+        terms.note = note.strip()
+    store.save_holder_terms(terms)
+    return terms
+
+
 def delete_record(store: CapTableStore, what: str, record_id: str, company_id: str | None = None):
     """Delete a record entered by mistake. Refused when anything refers to it, with what that is."""
     record = get_record(store, what, record_id, company_id)
@@ -696,6 +728,8 @@ def delete_record(store: CapTableStore, what: str, record_id: str, company_id: s
         raise CapTableError(f"cannot delete: {reason}")
     table, label, _ = KINDS[what]
     store.delete(table, record.id, label, record.company_id, record)
+    if what == "stakeholders":  # their terms go with them
+        store.conn.execute("DELETE FROM holder_terms WHERE stakeholder_id = ?", [record.id])
     if what == "grants" and record.vesting_schedule_id:
         store.conn.execute("DELETE FROM vesting_schedules WHERE id = ?", [record.vesting_schedule_id])
     return record

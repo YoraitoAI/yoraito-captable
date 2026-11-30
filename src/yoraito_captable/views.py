@@ -179,9 +179,11 @@ def stakeholder_detail(records: CompanyRecords, company_id: str, stakeholder_id:
     transactions = [{"id": t.id, "kind": t.kind.value, "date": t.date, "security_id": t.security_id, "quantity": t.quantity,
                      "price_per_share": t.price_per_share, "from": t.from_stakeholder_id, "to": t.to_stakeholder_id}
                     for t in records.transactions if t.security_id in mine or stakeholder_id in (t.from_stakeholder_id, t.to_stakeholder_id)]
+    terms = records.terms.get(stakeholder_id)
+    from dataclasses import asdict
     return {"stakeholder": {"id": person.id, "name": person.name, "type": person.type.value, "email": person.email},
             "as_of_date": as_of.isoformat(), "row": row, "grants": grants, "stock": stock, "transactions": transactions,
-            "fmv_per_share": fmv}
+            "fmv_per_share": fmv, "terms": {**asdict(terms), "protected": terms.protected} if terms else None}
 
 
 # ---- Excel export (a plain .xlsx written with the standard library) ----------------------------------------------

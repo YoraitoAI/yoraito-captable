@@ -268,6 +268,19 @@ def main(argv=None):
     rm.add_argument("--pool", type=float, default=0.0, help="the pool as a % of the post-money shares")
     rm.add_argument("--exit", type=float, default=0.0, help="also show the waterfall of an exit at this value after the round")
     rm.add_argument("--date", default="")
+    rm.add_argument("--no-terms", action="store_true", help="dilute everyone equally, ignoring holders' protection terms")
+
+    terms = sub.add_parser("terms", help="Set what protects a stakeholder from dilution (pro rata, anti-dilution, fixed %%)")
+    terms.add_argument("company_id")
+    terms.add_argument("stakeholder_id")
+    terms.add_argument("--pro-rata", action=argparse.BooleanOptionalAction, default=None,
+                       help="may buy their percentage of a new round")
+    terms.add_argument("--anti-dilution", default=None,
+                       help="none, broad_weighted_average, narrow_weighted_average or full_ratchet (in a down round)")
+    terms.add_argument("--fixed-percentage", type=float, default=None, help="kept at this %% of fully diluted by top-ups")
+    terms.add_argument("--until-raised", type=float, default=None, help="the fixed percentage ends once this much is raised (0: never)")
+    terms.add_argument("--lock-up", default=None, help="may not sell before this date (YYYY-MM-DD)")
+    terms.add_argument("--note", default=None, help="where the terms come from")
 
     comp = sub.add_parser("compliance", help="ISO $100K limit, Rule 701, 409A and Form 3921 checks")
     comp.add_argument("company_id")
@@ -386,6 +399,17 @@ def main(argv=None):
             return
         if args.cmd == "round-model":
             _round_model_command(args)
+            return
+        if args.cmd == "terms":
+            store = CapTableStore(source="cli")
+            try:
+                t = service.set_holder_terms(store, args.company_id, args.stakeholder_id, args.pro_rata, args.anti_dilution,
+                                             args.fixed_percentage, args.until_raised, args.lock_up, args.note)
+            finally:
+                store.close()
+            print(f"Terms for {args.stakeholder_id}: pro rata {'yes' if t.pro_rata else 'no'}; anti-dilution {t.anti_dilution}; "
+                  f"fixed {t.fixed_percentage:g}%" + (f" until ${t.fixed_until_raised:,.0f} raised" if t.fixed_until_raised else "")
+                  + (f"; lock-up until {t.lock_up_until}" if t.lock_up_until else ""))
             return
         if args.cmd in ("compliance", "form3921"):
             _compliance_command(args)
@@ -530,7 +554,7 @@ def _round_model_command(args) -> None:
         records = load_company(store, args.company_id)
     finally:
         store.close()
-    r = model_round(records, args.investment, args.pre_money, args.pool, args.date)
+    r = model_round(records, args.investment, args.pre_money, args.pool, args.date, apply_terms=not args.no_terms)
     print(f"Price per share ${r['price_per_share']:.6f}; post-money ${r['post_money']:,.0f}")
     print(f"New money {r['new_money_shares']:,} shares; pool top-up {r['pool_top_up']:,} (pool {r['pool_after']:,}); "
           f"post-money shares {r['post_money_shares']:,}")
@@ -539,6 +563,8 @@ def _round_model_command(args) -> None:
     print(f"  {'Holder':<28} {'Today':>12} {'%':>7} {'After':>12} {'%':>7}")
     for h in r["holders"]:
         print(f"  {h['name']:<28} {h['shares_today']:>12,} {h['percentage_today']:>6.2f}% {h['shares_after']:>12,} {h['percentage_after']:>6.2f}%")
+        for note in h.get("protection", []):
+            print(f"      {note}")
     if args.exit:
         w = waterfall(records, args.exit, args.date, r)
         print(f"Exit at ${args.exit:,.0f} after the round (price per common share ${w['price_per_common_share']:.4f}):")
