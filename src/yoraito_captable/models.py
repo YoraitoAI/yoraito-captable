@@ -91,6 +91,18 @@ ANTI_DILUTION = {
 }
 
 
+def anti_dilution_key(value: str | None) -> str:
+    """The ANTI_DILUTION key for a provision as written ("Broad-based weighted average", "full ratchet",
+    "weighted_average"), or ValueError."""
+    key = (value or "none").strip().lower().replace("-based", "").replace("-", "_").replace(" ", "_")
+    key = {"weighted_average": "broad_weighted_average", "broad": "broad_weighted_average", "narrow": "narrow_weighted_average",
+           "broad_weighted_average": "broad_weighted_average", "narrow_weighted_average": "narrow_weighted_average",
+           "full_ratchet": "full_ratchet", "ratchet": "full_ratchet", "none": "none", "": "none"}.get(key, key)
+    if key not in ANTI_DILUTION:
+        raise ValueError(f"anti-dilution is one of {', '.join(ANTI_DILUTION)}, not {value!r}")
+    return key
+
+
 @dataclass
 class HolderTerms:
     """What protects one stakeholder from dilution, from their investment or side-letter terms. Without terms (or all
@@ -142,7 +154,10 @@ class ShareClass:
     conversion_ratio: float = 1.0
     dividend_rate: float = 0.0
     voting_rights: bool = True
-    anti_dilution: str = "none"  # none, full_ratchet, weighted_average
+    # The series' price-based anti-dilution provision (its charter terms): none, broad_weighted_average,
+    # narrow_weighted_average or full_ratchet (see ANTI_DILUTION). Preferred only. "weighted_average", the value
+    # this field used to document, reads as broad-based, the usual one.
+    anti_dilution: str = "none"
     created_at: str = ""
     authorized_shares: int = 0     # shares the charter authorizes for the class; 0 when not recorded
 

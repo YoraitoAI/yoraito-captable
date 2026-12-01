@@ -23,7 +23,8 @@ from .storage import CapTableStore
 SHEETS: list[tuple[str, list[tuple[str, str, str, bool]]]] = [
     ("Share classes", [("Name", "name", "text", True), ("Type", "type", "text", False), ("Authorized", "authorized_shares", "int", False),
                        ("Issue price", "issue_price", "number", False), ("Preference multiple", "liquidation_pref", "number", False),
-                       ("Conversion ratio", "conversion_ratio", "number", False), ("Par value", "par_value", "number", False)]),
+                       ("Conversion ratio", "conversion_ratio", "number", False), ("Par value", "par_value", "number", False),
+                       ("Anti-dilution", "anti_dilution", "text", False)]),
     ("Stakeholders", [("Name", "name", "text", True), ("Type", "type", "text", False), ("Email", "email", "text", False)]),
     ("Equity plans", [("Name", "name", "text", True), ("Authorized", "authorized_shares", "int", True),
                       ("Class", "share_class", "text", False), ("Board approval", "board_approval_date", "date", False)]),
