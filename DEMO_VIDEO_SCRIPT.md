@@ -70,7 +70,7 @@
 
 **Visual**: GitHub page. Star button. Download button.
 
-**Voiceover**: "Free and open source. MIT license. No per-stakeholder fees. No data leaving your machine."
+**Voiceover**: "Free and open source. AGPL-3.0-only license. No per-stakeholder fees. No data leaving your machine."
 
 **Text overlay**: "github.com/YoraitoAI/yoraito-captable · Free · Open Source · 100% Local"
 

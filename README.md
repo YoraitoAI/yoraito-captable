@@ -271,7 +271,7 @@ uv run pytest            # each test uses its own YORAITO_HOME
 
 ## License
 
-MIT License.
+AGPL-3.0-only.
 
 ## Yoraito Core
 
