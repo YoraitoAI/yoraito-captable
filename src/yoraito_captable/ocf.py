@@ -156,7 +156,8 @@ def export_ocf(records: CompanyRecords, company) -> dict[str, dict]:
                 "default_id_prefix": "CS-" if c.type == ShareClassType.COMMON else "PS-",
                 "initial_shares_authorized": num(c.authorized_shares) if c.authorized_shares else "UNLIMITED",
                 "votes_per_share": "1" if c.voting_rights else "0", "par_value": money(c.par_value),
-                "seniority": "1" if c.type == ShareClassType.COMMON else str(seniority), "comments": []}
+                "seniority": "1" if c.type == ShareClassType.COMMON else str(seniority),
+                "comments": [f"yoraito:anti_dilution={c.anti_dilution}"] if c.anti_dilution not in ("", "none") else []}
         if c.type == ShareClassType.PREFERRED:
             item["price_per_share"] = money(c.issue_price)
             item["liquidation_preference_multiple"] = num(c.liquidation_pref)
@@ -403,7 +404,8 @@ def _apply(store: CapTableStore, company_id: str, files: dict[str, dict]) -> dic
         made = attempt("stock class", lambda c=c, ratio=ratio, authorized=authorized: service.add_share_class(
             store, company_id, c["name"], c["class_type"].lower(), float((c.get("par_value") or {}).get("amount", 0.0001)),
             float((c.get("price_per_share") or {}).get("amount", 0)), float(c.get("liquidation_preference_multiple") or 1), ratio,
-            int(Decimal(authorized)) if authorized not in (None, "UNLIMITED", "NOT APPLICABLE") else 0))
+            int(Decimal(authorized)) if authorized not in (None, "UNLIMITED", "NOT APPLICABLE") else 0,
+            _meta(c.get("comments")).get("anti_dilution", "none")))
         if made:
             ids[c["id"]] = made.id
     for p in _items(files, "OCF_STOCK_PLANS_FILE"):

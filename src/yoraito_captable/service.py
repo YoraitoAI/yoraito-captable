@@ -207,9 +207,22 @@ def add_stakeholder(store: CapTableStore, company_id: str, name: str, type: str 
     return stakeholder
 
 
+def _class_anti_dilution(value: str | None, class_type: ShareClassType) -> str:
+    from .models import anti_dilution_key
+    try:
+        key = anti_dilution_key(value)
+    except ValueError as error:
+        raise CapTableError(str(error)) from None
+    if key != "none" and class_type != ShareClassType.PREFERRED:
+        raise CapTableError("anti-dilution is a term of preferred stock; this class is not preferred")
+    return key
+
+
 def add_share_class(store: CapTableStore, company_id: str, name: str, type: str = "common", par_value: float = 0.0001,
                     issue_price: float = 0.0, liquidation_pref: float = 1.0, conversion_ratio: float = 1.0,
-                    authorized_shares: int = 0) -> ShareClass:
+                    authorized_shares: int = 0, anti_dilution: str = "none") -> ShareClass:
+    """A share class. For preferred, ``anti_dilution`` is the series' price-based provision from its charter terms
+    (none, broad_weighted_average, narrow_weighted_average or full_ratchet), tested against its issue price."""
     get_company(store, company_id)
     name = " ".join((name or "").split())
     if not name:
@@ -224,6 +237,7 @@ def add_share_class(store: CapTableStore, company_id: str, name: str, type: str 
     share_class = ShareClass(id=new_id(), company_id=company_id, name=name, type=_choice(ShareClassType, type, "share class type"),
                              par_value=par_value, issue_price=issue_price, liquidation_pref=liquidation_pref,
                              conversion_ratio=conversion_ratio, created_at=_now(), authorized_shares=int(authorized_shares or 0))
+    share_class.anti_dilution = _class_anti_dilution(anti_dilution, share_class.type)
     store.save_share_class(share_class)
     return share_class
 
@@ -612,8 +626,10 @@ def update_stakeholder(store: CapTableStore, stakeholder_id: str, name: str | No
 def update_share_class(store: CapTableStore, share_class_id: str, name: str | None = None, authorized_shares: int | None = None,
                        issue_price: float | None = None, liquidation_pref: float | None = None,
                        conversion_ratio: float | None = None, par_value: float | None = None,
-                       company_id: str | None = None) -> ShareClass:
+                       company_id: str | None = None, anti_dilution: str | None = None) -> ShareClass:
     c = get_record(store, "share-classes", share_class_id, company_id)
+    if anti_dilution is not None:
+        c.anti_dilution = _class_anti_dilution(anti_dilution, c.type)
     if name is not None:
         c.name = _unique(store, store.get_share_classes(c.company_id), name, c.id, "share class")
     if authorized_shares is not None:
@@ -731,10 +747,11 @@ def set_holder_terms(store: CapTableStore, company_id: str, stakeholder_id: str,
     if pro_rata is not None:
         terms.pro_rata = pro_rata if isinstance(pro_rata, bool) else str(pro_rata).strip().lower() in ("1", "true", "yes", "on")
     if anti_dilution is not None:
-        key = (anti_dilution or "none").strip().lower().replace("-", "_").replace(" ", "_")
-        if key not in ANTI_DILUTION:
-            raise CapTableError(f"anti-dilution is one of {', '.join(ANTI_DILUTION)}, not {anti_dilution!r}")
-        terms.anti_dilution = key
+        from .models import anti_dilution_key
+        try:
+            terms.anti_dilution = anti_dilution_key(anti_dilution)
+        except ValueError as error:
+            raise CapTableError(str(error)) from None
     if fixed_percentage is not None:
         if fixed_percentage < 0 or fixed_percentage >= 100:
             raise CapTableError(f"the fixed percentage is from 0 to under 100, not {fixed_percentage!r}")

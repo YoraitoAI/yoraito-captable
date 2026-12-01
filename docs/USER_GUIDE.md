@@ -150,8 +150,12 @@ holder's terms on their stakeholder page (**Terms → Edit terms**); the stakeho
 
 - **Pro-rata right:** they buy their fully diluted percentage of the round at the round price, out of the round, so
   the new investor gets that many fewer shares and puts in that much less.
-- **Anti-dilution** (broad-based or narrow-based weighted average, or full ratchet): only in a round priced below
-  what they paid for their preferred. Their preferred then converts into more common.
+- **Anti-dilution** (broad-based or narrow-based weighted average, or full ratchet) is usually a term of the preferred
+  series, written in its charter: set it on the class (**Share classes, plans and rounds**, Anti-dilution), and
+  every holder of the series gets it. It is tested series by series, against each series' own original issue price:
+  a round priced below the Series A price but above the Seed price adjusts the Series A only. The series' shares
+  then convert into more common. A holder's own anti-dilution term (a side letter) replaces the series' provision
+  for that holder's shares. The round lists each series it adjusted, with its new conversion price.
 - **Fixed percentage:** top-up shares keep them at that percentage, until the company has raised the amount you
   set (empty: no limit).
 - **Lock-up date** and **where the terms come from** are shown on their page.

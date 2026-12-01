@@ -368,7 +368,7 @@ function table(head, rows, empty) {
 const recs = {};
 const editFields = {
   stakeholders: [{ name: "name", label: "Name", required: true }, { name: "type", label: "Type", type: "select", required: true, options: ["founder", "employee", "advisor", "investor", "board"].map(x => ({ value: x, label: x })) }, { name: "email", label: "Email", type: "email" }],
-  "share-classes": [{ name: "name", label: "Name", required: true }, { name: "authorized_shares", label: "Authorized shares", type: "number", min: 0 }, { name: "issue_price", label: "Original issue price", type: "number", step: "any", min: 0 }, { name: "liquidation_pref", label: "Preference multiple", type: "number", step: "any", min: 0 }, { name: "conversion_ratio", label: "Conversion ratio", type: "number", step: "any", min: 0 }],
+  "share-classes": [{ name: "name", label: "Name", required: true }, { name: "authorized_shares", label: "Authorized shares", type: "number", min: 0 }, { name: "issue_price", label: "Original issue price", type: "number", step: "any", min: 0 }, { name: "liquidation_pref", label: "Preference multiple", type: "number", step: "any", min: 0 }, { name: "conversion_ratio", label: "Conversion ratio", type: "number", step: "any", min: 0 }, { name: "anti_dilution", label: "Anti-dilution", type: "select", required: true, options: [["none", "None"], ["broad_weighted_average", "Broad-based weighted average"], ["narrow_weighted_average", "Narrow-based weighted average"], ["full_ratchet", "Full ratchet"]].map(([value, label]) => ({ value, label })), help: "The series' charter provision, tested against its issue price: only a round priced below it adjusts the series" }],
   plans: [{ name: "name", label: "Name", required: true }, { name: "authorized_shares", label: "Authorized shares", type: "number", min: 1, help: "Raise it to top up the pool; it cannot go below what is granted" }, { name: "board_approval_date", label: "Board approval date", type: "date" }],
   rounds: [{ name: "name", label: "Name", required: true }, { name: "close_date", label: "Close date", type: "date" }, { name: "price_per_share", label: "Price per share", type: "number", step: "any", min: 0 }, { name: "pre_money", label: "Pre-money valuation", type: "number", step: "any", min: 0 }],
   valuations: [{ name: "fmv_per_share", label: "FMV per share", type: "number", step: "any", min: 0, required: true }, { name: "valuation_date", label: "Valuation date", type: "date", required: true }, { name: "shares_valued", label: "Shares valued", type: "number", min: 0 }, { name: "equity_value", label: "Company equity value", type: "number", step: "any", min: 0 }, { name: "provider", label: "Provider" }, { name: "methodology", label: "Method" }],
@@ -382,7 +382,9 @@ function editDialog(what, r) {
   const dlg = document.createElement("dialog");
   dlg.className = "panel"; dlg.style.cssText = "padding:0;max-width:640px;width:calc(100% - 32px);color:var(--text);background:var(--surface)";
   dlg.innerHTML = `<header><h2>Edit ${esc(r.name || dateText(r.date) || r.id)}</h2><button class="btn small" type="button" data-close>Close</button></header><div class="body"></div>`;
-  const fields = editFields[what].map(f => ({ ...f, value: recordValue(what, r, f.name) ?? "" }));
+  // Anti-dilution is a term of preferred stock only.
+  const fields = editFields[what].filter(f => !(what === "share-classes" && f.name === "anti_dilution" && r.type !== "preferred"))
+    .map(f => ({ ...f, value: recordValue(what, r, f.name) ?? "" }));
   dlg.lastElementChild.append(form(fields, "Save", async v => {
     await post(`/api/companies/${cid()}/records/${what}/${encodeURIComponent(r.id)}`, v); dlg.close(); toast("Saved"); render();
   }));
@@ -900,6 +902,7 @@ pages.scenarios = async (main, tab = "round") => {
     $("#scout").innerHTML = `<div class="row" style="margin-bottom:12px"><button class="btn" type="button" data-ask="${esc(explain)}">Ask AI to explain this round</button></div><div class="totals"><div><span>Price per share</span><strong>${price(r.price_per_share)}</strong></div><div><span>Post-money</span><strong>${money(r.post_money)}</strong></div><div><span>New money shares</span><strong>${n(r.new_money_shares)}</strong></div><div><span>Pool top-up</span><strong>${n(r.pool_top_up)}</strong></div><div><span>Post-money shares</span><strong>${n(r.post_money_shares)}</strong></div></div>
       <p class="muted">${esc(termsLine)}</p>
       <div class="stack"><section class="panel"><header><h2>Today and after the round</h2><span class="muted">Fully diluted</span></header>${table([{ label: "Holder" }, { label: "Today", n: 1 }, { label: "%", n: 1 }, { label: "After", n: 1 }, { label: "%", n: 1 }, { label: "Change", n: 1 }], rows, "")}</section>
+      ${(r.series_adjustments || []).length ? `<section class="panel"><header><h2>Preferred series below their issue price</h2><span class="muted">Tested series by series</span></header>${table([{ label: "Series" }, { label: "Provision" }, { label: "Issued at", n: 1 }, { label: "Conversion price after", n: 1 }, { label: "Shares", n: 1 }, { label: "Extra common", n: 1 }], r.series_adjustments.map(a => `<tr><td>${esc(a.share_class)}${a.holder_terms.length ? `<div class="muted" style="font-size:12px">Own terms: ${esc(a.holder_terms.join(", "))}</div>` : ""}</td><td>${esc((ANTI_DILUTION.find(x => x[0] === a.provision) || ["", a.provision])[1])}</td><td class="n">${price(a.original_issue_price)}</td><td class="n">${price(a.conversion_price_after)}</td><td class="n">${n(a.shares_outstanding)}</td><td class="n">${n(a.extra_shares)}</td></tr>`), "")}</section>` : ""}
       ${conv.length ? `<section class="panel"><header><h2>SAFEs and notes converting</h2></header>${table([{ label: "Security" }, { label: "Amount", n: 1 }, { label: "Price", n: 1 }, { label: "Shares", n: 1 }], conv, "")}</section>` : ""}</div>`;
   };
   const showExit = (w, v) => {
@@ -1019,6 +1022,7 @@ pages.settings = async (main, arg) => {
     { name: "issue_price", label: "Original issue price", type: "number", step: "any", min: 0, help: "Preferred: the liquidation preference is per share at this price" },
     { name: "liquidation_pref", label: "Preference multiple", type: "number", step: "any", min: 0, value: 1 },
     { name: "conversion_ratio", label: "Conversion ratio", type: "number", step: "any", min: 0, value: 1, help: "Common shares per preferred share" },
+    { name: "anti_dilution", label: "Anti-dilution", type: "select", required: true, value: "none", options: [["none", "None"], ["broad_weighted_average", "Broad-based weighted average"], ["narrow_weighted_average", "Narrow-based weighted average"], ["full_ratchet", "Full ratchet"]].map(([value, label]) => ({ value, label })), help: "The series' charter provision, tested against its issue price: only a round priced below it adjusts the series" },
   ], "Add class", async v => { await post(`/api/companies/${cid()}/records/share-classes`, v); toast("Class added"); render(); }, arg === "class" && l["share-classes"].length > 0, true));
   if (!l["share-classes"].length) {
     const quick = document.createElement("section"); quick.className = "panel";
@@ -1036,14 +1040,14 @@ pages.settings = async (main, arg) => {
   const classForm = set.querySelector("details.add form");
   if (classForm) {
     // Preference, original price and conversion are terms of preferred stock: shown for preferred only.
-    const preferredOnly = ["issue_price", "liquidation_pref", "conversion_ratio"].map(name => classForm.querySelector(`[data-name="${name}"]`));
+    const preferredOnly = ["issue_price", "liquidation_pref", "conversion_ratio", "anti_dilution"].map(name => classForm.querySelector(`[data-name="${name}"]`));
     const toggle = () => preferredOnly.forEach(el => { if (el) el.hidden = classForm.elements.type.value !== "preferred"; });
     classForm.elements.type.addEventListener("change", toggle); toggle();
     if (arg === "class") classForm.closest("details").open = true;
   }
   const cls = document.createElement("section"); cls.className = "panel";
-  cls.innerHTML = table([{ label: "Class" }, { label: "Type" }, { label: "Authorized", n: 1 }, { label: "Issue price", n: 1 }, { label: "Preference", n: 1 }, { label: "Conversion", n: 1 }, { label: "ID" }, { label: "" }],
-    l["share-classes"].map(c => `<tr><td><span class="dot" style="background:${color(c.name)}"></span>${esc(c.name)}</td><td>${esc(c.type)}</td><td class="n">${n(c.authorized_shares || "")}</td><td class="n">${c.issue_price ? price(c.issue_price) : ""}</td><td class="n">${c.liquidation_pref}x</td><td class="n">${c.conversion_ratio}</td><td class="mono">${esc(c.id)}</td>${rowActions("share-classes", c)}</tr>`), "No share classes yet.");
+  cls.innerHTML = table([{ label: "Class" }, { label: "Type" }, { label: "Authorized", n: 1 }, { label: "Issue price", n: 1 }, { label: "Preference", n: 1 }, { label: "Conversion", n: 1 }, { label: "Anti-dilution" }, { label: "ID" }, { label: "" }],
+    l["share-classes"].map(c => `<tr><td><span class="dot" style="background:${color(c.name)}"></span>${esc(c.name)}</td><td>${esc(c.type)}</td><td class="n">${n(c.authorized_shares || "")}</td><td class="n">${c.issue_price ? price(c.issue_price) : ""}</td><td class="n">${c.liquidation_pref}x</td><td class="n">${c.conversion_ratio}</td><td>${c.type === "preferred" ? esc((ANTI_DILUTION.find(a => a[0] === (c.anti_dilution === "weighted_average" ? "broad_weighted_average" : c.anti_dilution)) || ["", "None"])[1]) : ""}</td><td class="mono">${esc(c.id)}</td>${rowActions("share-classes", c)}</tr>`), "No share classes yet.");
   set.append(cls);
   set.append(addPanel("Equity plans (option pools)", "Add plan", [
     { name: "name", label: "Name", required: true, placeholder: "2026 Equity Incentive Plan" },

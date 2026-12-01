@@ -17,10 +17,13 @@ Every holder dilutes equally, pro rata to what they hold, unless their terms pro
 
 * **pro rata**: the holder buys their fully diluted percentage of the new money shares at the round price, out of
   the round (the new investor gets that many fewer shares and puts in that much less);
-* **anti-dilution**, only when the round price is below what the holder paid for their preferred: full ratchet
-  reprices it to the round price; weighted average to CP1 x (A + B) / (A + C), where A is the fully diluted shares
-  before the round (broad-based) or the preferred outstanding (narrow-based), B the shares the new money would buy
-  at CP1 and C the shares it buys. The holder gets the extra common their preferred now converts into;
+* **anti-dilution**, series by series (issue by issue, as charters write it): each preferred series with a
+  provision is tested against its own original issue price, and only a round priced below it adjusts that series.
+  Full ratchet reprices it to the round price; weighted average to CP1 x (A + B) / (A + C), where A is the fully
+  diluted shares before the round (broad-based) or the preferred outstanding (narrow-based), B the shares the new
+  money would buy at CP1 and C the shares it buys (the pool top-up and SAFE and note conversions are exempt and
+  are not in C). Every holder of the series gets the extra common their shares now convert into. A holder's own
+  terms (a side letter) replace the series' provision for that holder's shares of each series they hold;
 * **fixed percentage**: top-up shares keep the holder at that percentage of the post-round fully diluted shares,
   while the company has raised no more than ``fixed_until_raised`` (0: always).
 
@@ -40,21 +43,32 @@ from .ownership import convert, dec, exit_holders, positions
 from .records import CompanyRecords, ownership_of
 
 
-def _preferred_held(records: CompanyRecords, as_of: str) -> dict[str, tuple[int, Decimal]]:
-    """Each stakeholder's preferred shares on ``as_of`` and the average price they paid for them."""
+def _preferred_by_series(records: CompanyRecords, as_of: str) -> dict[str, dict[str, Any]]:
+    """Each preferred series on ``as_of``: the class, its original issue price (the class's, else the price its
+    shares were issued at) and the shares each stakeholder holds."""
     classes = {c.id: c for c in records.share_classes}
     _, holdings = positions(records.grants, records.issuances, records.transactions, date.fromisoformat(as_of))
-    out: dict[str, tuple[int, Decimal]] = {}
+    series: dict[str, dict[str, Any]] = {}
     for issuance in records.issuances:
         cls = classes.get(issuance.share_class_id)
         if cls is None or cls.type != ShareClassType.PREFERRED:
             continue
-        paid = dec(issuance.price_per_share or cls.issue_price or 0)
+        entry = series.setdefault(cls.id, {"class": cls, "price": dec(cls.issue_price or 0), "holders": {}})
+        if not entry["price"] and issuance.price_per_share:
+            entry["price"] = dec(issuance.price_per_share)
         for stakeholder_id, quantity in holdings.get(issuance.id, {}).items():
-            if quantity > 0 and paid > 0:
-                shares, cost = out.get(stakeholder_id, (0, Decimal(0)))
-                out[stakeholder_id] = (shares + quantity, cost + paid * quantity)
-    return {sid: (shares, cost / shares) for sid, (shares, cost) in out.items() if shares}
+            if quantity > 0:
+                entry["holders"][stakeholder_id] = entry["holders"].get(stakeholder_id, 0) + quantity
+    return {cid: s for cid, s in series.items() if s["holders"] and s["price"] > 0}
+
+
+def _adjusted_price(provision: str, paid: Decimal, price: Decimal, *, investment: float, new_money: int, existing: int,
+                    preferred_outstanding: int) -> Decimal:
+    """A series' conversion price after a round at ``price`` below ``paid`` (CP1), under ``provision``."""
+    if provision == "full_ratchet":
+        return price
+    a = dec(existing if provision == "broad_weighted_average" else preferred_outstanding)
+    return paid * (a + dec(investment) / paid) / (a + dec(new_money))
 
 
 def _apply_terms(records: CompanyRecords, rows: list[dict], *, price: Decimal, investment: float, new_money: int,
@@ -63,8 +77,10 @@ def _apply_terms(records: CompanyRecords, rows: list[dict], *, price: Decimal, i
     ``protection`` notes, the shares each kind added or moved, and the post-round total."""
     added = {"pro_rata": 0, "anti_dilution": 0, "top_up": 0}
     terms = {sid: t for sid, t in records.terms.items() if t.protected}
-    if not terms:
-        return rows, added, post
+    series = _preferred_by_series(records, as_of)
+    adjustments: list[dict[str, Any]] = []
+    if not terms and not any(s["class"].anti_dilution not in ("", "none") for s in series.values()):
+        return rows, added, post, adjustments
     by_id = {row["id"]: row for row in rows}
     pre_round = sum(row["shares_after"] for row in rows)  # holders, pool and conversions before the new money
     # Pro rata: their percentage before the new money, of the new money shares, bought at the round price.
@@ -79,35 +95,56 @@ def _apply_terms(records: CompanyRecords, rows: list[dict], *, price: Decimal, i
             row["invests"] = float(round(buys * price, 2))
             row["protection"].append(f"Pro rata: buys {buys:,} shares of the round for ${row['invests']:,.2f}")
             added["pro_rata"] += buys
-    # Anti-dilution: only in a down round for that holder.
-    preferred = _preferred_held(records, as_of)
-    preferred_outstanding = sum(shares for shares, _ in preferred.values())
+    # Anti-dilution, series by series: each series against its own original issue price, under its own provision,
+    # or under a holder's own terms (a side letter) for that holder's shares of it.
+    preferred_outstanding = sum(sum(s["holders"].values()) for s in series.values())
     for sid, t in terms.items():
-        row = by_id.get(sid)
-        if row is None or t.anti_dilution == "none":
+        if t.anti_dilution != "none" and sid in by_id and not any(sid in s["holders"] for s in series.values()):
+            by_id[sid]["protection"].append(f"{ANTI_DILUTION[t.anti_dilution]} anti-dilution: holds no preferred, so nothing to adjust")
+    for s in series.values():
+        cls, paid = s["class"], s["price"]
+        ratio = dec(cls.conversion_ratio or 1)
+        provisions = {sid: (t.anti_dilution, "their terms") for sid, t in terms.items()
+                      if t.anti_dilution != "none" and sid in s["holders"]}
+        if cls.anti_dilution not in ("", "none"):
+            for sid in s["holders"]:
+                provisions.setdefault(sid, (cls.anti_dilution, "the series' terms"))
+        if not provisions:
             continue
-        held, paid = preferred.get(sid, (0, Decimal(0)))
-        if not held:
-            row["protection"].append(f"{ANTI_DILUTION[t.anti_dilution]} anti-dilution: holds no preferred, so nothing to adjust")
-            continue
-        if price >= paid:
-            row["protection"].append(f"{ANTI_DILUTION[t.anti_dilution]} anti-dilution: not a down round for them "
-                                     f"(round ${price:.4f} a share, they paid ${paid:.4f})")
-            continue
-        if t.anti_dilution == "full_ratchet":
-            adjusted = price
-        else:
-            a = dec(existing if t.anti_dilution == "broad_weighted_average" else preferred_outstanding)
-            b = dec(investment) / paid
-            adjusted = paid * (a + b) / (a + dec(new_money))
-        extra = int(dec(held) * paid / adjusted) - held
-        if extra > 0:
-            row["shares_after"] += extra
-            row["anti_dilution_shares"] = extra
-            post += extra
-            added["anti_dilution"] += extra
-            row["protection"].append(f"{ANTI_DILUTION[t.anti_dilution]} anti-dilution: conversion price ${paid:.4f} to "
-                                     f"${adjusted:.4f}, {extra:,} more shares")
+        down = price < paid
+        prices = {}
+        for provision in {p for p, _ in provisions.values()}:
+            prices[provision] = _adjusted_price(provision, paid, price, investment=investment, new_money=new_money,
+                                                existing=existing, preferred_outstanding=preferred_outstanding) if down else paid
+        series_extra = 0
+        for sid, (provision, source) in provisions.items():
+            row = by_id.get(sid)
+            if row is None:
+                continue
+            label = f"{cls.name}, {ANTI_DILUTION[provision].lower()} ({source})"
+            if not down:
+                row["protection"].append(f"{label}: not a down round for this series (round ${price:.4f} a share, "
+                                         f"issued at ${paid:.4f})")
+                continue
+            held = s["holders"][sid]
+            extra = int(dec(held) * ratio * paid / prices[provision]) - int(dec(held) * ratio)
+            if extra > 0:
+                row["shares_after"] += extra
+                row["anti_dilution_shares"] = row.get("anti_dilution_shares", 0) + extra
+                row["protected"] = True
+                post += extra
+                added["anti_dilution"] += extra
+                series_extra += extra
+                row["protection"].append(f"{label}: conversion price ${paid:.4f} to ${prices[provision]:.4f}, "
+                                         f"{extra:,} more shares")
+        if down:
+            series_provision = cls.anti_dilution if cls.anti_dilution not in ("", "none") else None
+            adjustments.append({"share_class_id": cls.id, "share_class": cls.name, "provision": series_provision or "none",
+                                "original_issue_price": float(paid), "round_price": float(round(price, 6)),
+                                "conversion_price_after": float(round(prices[series_provision], 6)) if series_provision else float(paid),
+                                "shares_outstanding": sum(s["holders"].values()), "extra_shares": series_extra,
+                                "holder_terms": sorted(by_id[sid]["name"] for sid, (_, src) in provisions.items()
+                                                       if src == "their terms" and sid in by_id)})
     # Fixed percentages, solved together: each protected holder at their percentage of the final total.
     fixed = {sid: t for sid, t in terms.items() if t.fixed_percentage > 0 and sid in by_id}
     for sid, t in fixed.items():
@@ -137,7 +174,7 @@ def _apply_terms(records: CompanyRecords, rows: list[dict], *, price: Decimal, i
             by_id[sid]["protection"].append(f"Fixed {t.fixed_percentage:g}%: {by_id[sid]['top_up_shares']:,} top-up shares")
         elif t.fixed_percentage:
             by_id[sid]["protection"].append(f"Fixed {t.fixed_percentage:g}%: already at or above it")
-    return rows, added, post
+    return rows, added, post, adjustments
 
 
 def model_round(records: CompanyRecords, investment: float, pre_money: float, pool_percent: float = 0.0,
@@ -190,9 +227,10 @@ def model_round(records: CompanyRecords, investment: float, pre_money: float, po
                  "percentage_today": round(available / (today["total_fully_diluted"] + available) * 100, 2) if available else 0.0,
                  "shares_after": available + top_up, "converted": 0, "protection": [], "protected": False})
     added = {"pro_rata": 0, "anti_dilution": 0, "top_up": 0}
+    adjustments: list[dict[str, Any]] = []
     if apply_terms:
         raised_before = sum(row["raised"] for row in today["classes"])
-        rows, added, post = _apply_terms(records, rows, price=price, investment=investment, new_money=new_money, post=post,
+        rows, added, post, adjustments = _apply_terms(records, rows, price=price, investment=investment, new_money=new_money, post=post,
                                          existing=existing, raised_before=raised_before, as_of=as_of)
     investor_shares = new_money - added["pro_rata"]
     rows.append({"id": "investor", "name": investor, "type": "investor", "shares_today": 0, "percentage_today": 0.0,
@@ -208,6 +246,7 @@ def model_round(records: CompanyRecords, investment: float, pre_money: float, po
         "fully_diluted_today": today["total_fully_diluted"],
         "terms_applied": apply_terms, "new_investor_shares": investor_shares,
         "pro_rata_shares": added["pro_rata"], "anti_dilution_shares": added["anti_dilution"], "top_up_shares": added["top_up"],
+        "series_adjustments": adjustments,
         "conversions": [{"kind": e["kind"], "id": e["id"], "investor": names.get(e["investor_id"], e["investor_id"]),
                          "amount": e["amount"], "conversion_price": e.get("conversion_price"), "shares": e["shares"]} for e in converted],
         "holders": rows,
