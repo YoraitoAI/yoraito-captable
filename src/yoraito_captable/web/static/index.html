@@ -451,7 +451,7 @@ pages.captable = async main => {
       <div class="row"><div class="seg" role="group" aria-label="View"><button type="button" data-view="class" aria-pressed="${state.view === "class"}">By class</button><button type="button" data-view="stakeholder" aria-pressed="${state.view === "stakeholder"}">By stakeholder</button></div>
       <label class="row muted" style="gap:6px"><input type="checkbox" id="pool" ${state.pool ? "checked" : ""}> Count the available pool in fully diluted</label></div>
       <div class="row"><a class="btn" href="#/settings/class">Add share class</a><a class="btn" href="/api/companies/${cid()}/captable.xlsx?${q()}&include_unallocated_pool=${state.pool}">Export .xlsx</a><a class="btn" href="/api/companies/${cid()}/captable.xlsx?${q()}&include_unallocated_pool=${state.pool}&detail=summary" title="Class totals only, without each holder">Export class totals</a></div></div>
-    <p class="lead">Outstanding counts shares issued on ${dateText(c.as_of_date)}. Fully diluted adds options, unvested RSUs, and SAFEs and notes as if they converted; preferred counts at its conversion ratio.</p>
+    <p class="lead">Outstanding counts shares issued on ${dateText(c.as_of_date)}. Fully diluted adds options, unvested RSUs, and SAFEs and notes as if they converted; preferred counts at its conversion ratio. How sure each SAFE's and note's shares are is in the list below the table.</p>
     <div class="totals"><div><span>Fully diluted</span><strong>${n(c.total_fully_diluted)}</strong></div><div><span>Outstanding</span><strong>${n(c.total_issued)}</strong></div><div><span>Raised</span><strong>${raised ? money(raised) : "$0"}</strong></div>${c.pools.map(p => `<div><span>Available in ${esc(p.name)}</span><strong>${n(p.available)}</strong></div>`).join("")}</div>`;
   let body;
   if (state.view === "class") {
@@ -473,8 +473,13 @@ pages.captable = async main => {
       table([{ label: "Stakeholder" }, { label: "Holdings" }, { label: "Outstanding", n: 1 }, { label: "Fully diluted", n: 1 }, { label: "Fully diluted %", n: 1 }, { label: "Vested", n: 1 }], rows,
         `<strong>No holders on this date</strong>Add stakeholders, then issue stock or grants.`);
   }
-  const conv = c.convertibles.filter(x => x.remark);
-  main.innerHTML = controls + `<section class="panel">${body}</section>` + (conv.length ? `<p class="muted">${conv.map(x => esc(`${x.kind.toUpperCase()} ${x.id} ${x.remark}.`)).join("<br>")}</p>` : "");
+  // SAFEs and notes are contracts for future shares: each says how sure its as-converted shares are.
+  const who = Object.fromEntries(c.stakeholders.map(r => [r.id, r.name]));
+  const BASIS = { fixed: ["ok", "Fixed %"], estimate: ["attention", "Estimate"], round: ["neutral", "At the round"], not_counted: ["required", "Not counted"] };
+  const convRows = c.convertibles.map(x => { const [tone, label] = BASIS[x.basis] || ["neutral", x.basis]; return `<tr><td>${esc(x.kind === "safe" ? "SAFE" : "Note")}<div class="mono">${esc(x.id)}</div></td><td>${esc(who[x.investor_id] || x.investor_id)}</td><td class="n">${money(x.amount)}</td><td class="n">${x.cap ? money(x.cap) : ""}</td><td class="n">${x.shares ? n(x.shares) : ""}</td><td><span class="badge ${tone}">${label}</span><div class="muted" style="font-size:12px">${esc(x.basis_text)}${x.remark && x.basis !== "not_counted" ? " " + esc(x.remark) + "." : ""}</div></td></tr>`; });
+  const cb = c.convertible_basis || {};
+  const convPanel = convRows.length ? `<section class="panel" style="margin-top:20px"><header><h2>SAFEs and notes</h2><span class="muted">Contracts for future shares, counted as converted</span></header>${table([{ label: "Security" }, { label: "Holder" }, { label: "Amount", n: 1 }, { label: "Cap", n: 1 }, { label: "Shares counted", n: 1 }, { label: "How sure" }], convRows, "")}<div class="body muted" style="font-size:13px">${[cb.fixed_shares ? `${n(cb.fixed_shares)} shares from post-money SAFEs (their percentage is fixed)` : "", cb.estimated_shares ? `${n(cb.estimated_shares)} estimated from pre-money caps, final at the round` : "", cb.not_counted ? `${cb.not_counted} with no cap (${money(cb.not_counted_amount)}) not counted until a round prices them` : ""].filter(Boolean).join("; ")}.</div></section>` : "";
+  main.innerHTML = controls + `<section class="panel">${body}</section>` + convPanel;
   main.querySelectorAll("[data-view]").forEach(b => b.onclick = () => { state.view = b.dataset.view; render(); });
   $("#pool", main).onchange = e => { state.pool = e.target.checked; render(); };
   main.querySelectorAll("tr.link").forEach(tr => tr.onclick = () => location.hash = tr.dataset.href);
