@@ -179,7 +179,43 @@ def convert(safes: list[SAFE], notes: list[ConvertibleNote], base_shares: int, a
         entry["conversion_price"] = float(price) if price else None
         entry["shares"] = shares_at(entry, price) if price else 0
         out.append(entry)
+    for entry in out:
+        entry["basis"], entry["basis_text"] = _basis(entry, base_shares, round_price)
     return out
+
+
+def _money_text(value: float) -> str:
+    return f"${value / 1_000_000:g}M" if value >= 1_000_000 and value % 10_000 == 0 else f"${value:,.0f}"
+
+
+def _basis(entry: dict, base_shares: int, round_price: float | None) -> tuple[str, str]:
+    """How sure a SAFE's or note's as-converted shares are, in a word and in a sentence. A SAFE is a contract for
+    future shares, so before a priced round its shares are worked out from its terms:
+
+    * ``fixed``: a post-money SAFE with a cap owns amount / cap of the company; the percentage is fixed, the share
+      count is today's capitalization and moves with it;
+    * ``estimate``: a pre-money cap divides by the shares before the round, which the round itself changes (its
+      pool, the other SAFEs), so the count is an estimate;
+    * ``round``: converted at a modelled round price;
+    * ``not_counted``: no cap and no round price, so nothing to convert at yet.
+    """
+    kind = "SAFE" if entry["kind"] == "safe" else "Note"
+    if not entry.get("shares"):
+        terms = f"a {entry['discount']:.0%} discount" if entry.get("discount") else "no cap or discount"
+        return "not_counted", (f"{kind} with {terms} and no cap: it converts at the next priced round's price"
+                               + (" less the discount" if entry.get("discount") else "")
+                               + ", so it is not counted in fully diluted yet.")
+    if round_price and entry.get("conversion_price") is not None:
+        at_round = round_price * (1 - (entry.get("discount") or 0))
+        if abs(entry["conversion_price"] - at_round) < 1e-9:
+            return "round", f"{kind} converted at the modelled round: ${entry['conversion_price']:.4f} a share."
+    if entry.get("post_money"):
+        share = entry["amount"] / entry["cap"]
+        return "fixed", (f"Post-money SAFE: {share:.2%} of the company at the {_money_text(entry['cap'])} cap. The "
+                         "percentage is fixed; the share count is today's and moves with the capitalization.")
+    return "estimate", (f"Pre-money {'SAFE' if entry['kind'] == 'safe' else 'note'}: estimated at the "
+                        f"{_money_text(entry['cap'])} cap over today's {base_shares:,} shares. The final count depends "
+                        "on the round (its pool and the other SAFEs).")
 
 
 def calculate_ownership(
@@ -360,6 +396,13 @@ def calculate_ownership(
         "total_vested": sum(h["vested"] for h in holders.values()),
         "stakeholders": rows,
         "convertibles": convertibles,
+        "convertible_basis": {
+            "fixed_shares": sum(e["shares"] for e in convertibles if e.get("basis") == "fixed"),
+            "estimated_shares": sum(e["shares"] for e in convertibles if e.get("basis") == "estimate"),
+            "round_shares": sum(e["shares"] for e in convertibles if e.get("basis") == "round"),
+            "not_counted": sum(1 for e in convertibles if e.get("basis") == "not_counted"),
+            "not_counted_amount": round(sum(e["amount"] for e in convertibles if e.get("basis") == "not_counted"), 2),
+        },
         "pools": pools,
         "include_unallocated_pool": include_unallocated_pool,
         "classes": _class_rows(buckets, total_issued, total_fully_diluted),

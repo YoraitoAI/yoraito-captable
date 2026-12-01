@@ -61,6 +61,8 @@ The two counts work like this:
 - **Fully diluted** adds options, unvested RSUs, and SAFEs and notes as if they converted, and counts preferred at its
   conversion ratio.
 
+SAFEs and notes are contracts for future shares. Fully diluted counts them as converted, and the list under the cap table says how sure each one's shares are: **Fixed %** (a post-money SAFE owns amount / cap of the company), **Estimate** (a pre-money cap over today's shares; the final count depends on the round) or **Not counted** (no cap: it converts at the next round's price). Whether a SAFE is a liability or equity in the accounts is for the company's accountant (ASC 480 and ASC 815-40); the cap table does not decide it.
+
 Tick "Count the available pool" to include the unissued plan shares. Change the **As of** date to see the cap table on
 any past date.
 
