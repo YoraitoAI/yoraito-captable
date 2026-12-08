@@ -1426,7 +1426,7 @@ requires-dist = [
     { name = "pypdf", marker = "extra == 'documents'", specifier = ">=4" },
     { name = "python-multipart", specifier = ">=0.0.9" },
     { name = "uvicorn", specifier = ">=0.27" },
-    { name = "yoraito-core", git = "https://github.com/YoraitoAI/yoraito-core?rev=af6f778ce13d6533f6cb79742287322d3e73f915" },
+    { name = "yoraito-core", git = "https://github.com/YoraitoAI/yoraito-core?rev=b881d59f3468811b009293451499c6c9d2224961" },
 ]
 provides-extras = ["ai", "documents"]
 
@@ -1442,7 +1442,7 @@ dev = [
 [[package]]
 name = "yoraito-core"
 version = "0.2.0"
-source = { git = "https://github.com/YoraitoAI/yoraito-core?rev=af6f778ce13d6533f6cb79742287322d3e73f915#af6f778ce13d6533f6cb79742287322d3e73f915" }
+source = { git = "https://github.com/YoraitoAI/yoraito-core?rev=b881d59f3468811b009293451499c6c9d2224961#b881d59f3468811b009293451499c6c9d2224961" }
 dependencies = [
     { name = "cryptography" },
     { name = "duckdb" },
