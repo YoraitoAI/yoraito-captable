@@ -21,20 +21,6 @@ jobs:
       - uses: astral-sh/setup-uv@v6
         with:
           python-version: ${{ matrix.python-version }}
-      # yoraito-core is a private repository pinned in uv.lock. YORAITO_CORE_TOKEN is a read-only token for it
-      # (the same secret yoraito-sync uses). It is passed to git as an HTTP header for github.com only, through
-      # environment variables, so it is not written to disk or into the command line.
-      - name: Install (versions from uv.lock)
-        shell: bash
-        env:
-          CORE_TOKEN: ${{ secrets.YORAITO_CORE_TOKEN }}
-        run: |
-          if [ -z "$CORE_TOKEN" ]; then
-            echo "::error::Secret YORAITO_CORE_TOKEN is not available to this run."
-            exit 1
-          fi
-          export GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=http.https://github.com/.extraheader
-          export GIT_CONFIG_VALUE_0="AUTHORIZATION: basic $(printf 'x-access-token:%s' "$CORE_TOKEN" | base64 | tr -d '\n')"
-          uv sync --frozen
-      - name: Tests
-        run: uv run --frozen --no-sync pytest -q
+      - run: uv sync --frozen --group dev
+      - run: uv run --frozen --no-sync pytest -q
+      - run: uv build

@@ -1,0 +1,27 @@
+{
+  "name": "Yoraito Cap Table",
+  "id": "captable",
+  "appId": "ai.yoraito.captable",
+  "version": "0.1.0",
+  "description": "Local cap table management: equity, vesting, SAFEs, rounds and 409A valuations.",
+  "port": 0,
+  "healthPath": "/api/health",
+  "externalLinks": [],
+  "crashMessage": "Your cap table on this computer is safe.",
+  "backend": {
+    "app": "yoraito_captable.web.app:app",
+    "factory": false,
+    "blockedRoutes": [],
+    "scrubEnv": ["OPENAI_API_KEY", "ANTHROPIC_API_KEY", "YORAITO_AI_API_KEY"],
+    "env": {},
+    "legacyDataDirs": []
+  },
+  "build": {
+    "pythonPaths": ["src"],
+    "addData": [["src/yoraito_captable/web/static", "yoraito_captable/web/static"]],
+    "hiddenImports": ["yoraito_captable.web.app"],
+    "collectSubmodules": ["uvicorn", "yoraito_captable"],
+    "frontend": null,
+    "noticesPackage": "yoraito-captable"
+  }
+}

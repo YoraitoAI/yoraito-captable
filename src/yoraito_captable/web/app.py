@@ -10,6 +10,7 @@ from fastapi import FastAPI, File, HTTPException, Form, UploadFile
 from fastapi.responses import HTMLResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 
+from yoraito_captable import __version__
 from yoraito_captable.storage import CapTableStore
 from yoraito_captable.models import Company, Stakeholder, ShareClass, EquityGrant
 from yoraito_captable.ownership import calculate_ownership
@@ -17,7 +18,7 @@ from yoraito_captable.vesting import calculate_vested
 
 DEFAULT_PORT = 17844
 
-app = FastAPI(title="yoraito-captable", description="Cap table management", version="0.1.0")
+app = FastAPI(title="yoraito-captable", description="Cap table management", version=__version__)
 
 static_dir = Path(__file__).parent / "static"
 if static_dir.exists():

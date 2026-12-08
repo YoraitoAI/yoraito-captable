@@ -2,12 +2,14 @@
 
 Like Carta but free. Track equity, vesting, SAFEs, dilution modeling, 409A valuations. Local-first, no per-stakeholder fees.
 
+**Status: alpha.** Check every ownership, vesting and compliance output against the signed documents before relying on it.
+
 **New here?** [docs/USER_GUIDE.md](docs/USER_GUIDE.md) walks through setting up a company, issuing equity, statements, fundraising, compliance and reports, in the web app and on the command line.
 
 ## Quick Start
 
 ```bash
-# Install (not on PyPI; yoraito-core comes from the private YoraitoAI repo, so git needs access to it)
+# Install (not on PyPI; yoraito-core comes from its public GitHub repo)
 uv tool install git+https://github.com/YoraitoAI/yoraito-captable
 
 # Create company
