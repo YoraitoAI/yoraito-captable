@@ -271,6 +271,16 @@ uv sync --extra ai       # yoraito-core comes from GitHub (pinned in uv.lock); y
 uv run pytest            # each test uses its own YORAITO_HOME
 ```
 
+## MCP server in the desktop install
+
+The Windows installer also ships `yoraito-captable-mcp.exe` at
+`%LOCALAPPDATA%\Programs\Yoraito Cap Table\resources\mcp\yoraito-captable-mcp.exe`. The release page carries the same
+binary and its SHA-256. Add it as a local stdio MCP server.
+
+It reads and writes the same `~/.yoraito/captable` data as the app. The Claude suite serves the
+same tools through `yoraito-mcp`; this standalone binary is for YoraitoWork, Cursor and other
+MCP clients.
+
 ## License
 
 AGPL-3.0-only.
